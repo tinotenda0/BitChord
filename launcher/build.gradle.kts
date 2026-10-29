@@ -90,4 +90,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     // The focused app's banner tints the canvas, as artwork does in the TV app.
     implementation("androidx.palette:palette-ktx:1.0.0")
+    // Plex artwork and now-playing covers; the TV app's versions.
+    implementation("io.coil-kt.coil3:coil-compose:3.0.4")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
 }

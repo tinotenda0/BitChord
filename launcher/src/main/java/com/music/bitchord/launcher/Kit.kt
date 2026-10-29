@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -219,7 +220,16 @@ fun <T> TvRow(
             horizontalArrangement = Arrangement.spacedBy(spacing),
             modifier = modifier
                 .fillMaxWidth()
-                .focusProperties { onEnter = { runCatching { entry.requestFocus() } } }
+                .focusProperties {
+                    onEnter = { runCatching { entry.requestFocus() } }
+                    // Left or right off the end of a row stays put, as on Apple TV,
+                    // rather than jumping to whatever happens to lie that way.
+                    onExit = {
+                        if (requestedFocusDirection == FocusDirection.Left || requestedFocusDirection == FocusDirection.Right) {
+                            cancelFocusChange()
+                        }
+                    }
+                }
                 .focusGroup(),
         ) {
             itemsIndexed(items = items, key = { _, item -> key(item) }) { index, item ->
