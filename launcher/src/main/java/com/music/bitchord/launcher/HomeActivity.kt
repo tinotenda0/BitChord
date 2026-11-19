@@ -244,8 +244,11 @@ class HomeActivity : ComponentActivity() {
         plex = account.server()?.let { PlexUi.Linked(it) } ?: PlexUi.NotLinked
     }
 
-    private fun start(intent: Intent): Boolean =
-        runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    /** Opens something the user chose; the stock home it may pass through (Fire OS's Appstore) is left alone. */
+    private fun start(intent: Intent): Boolean {
+        HomeOverride.hold()
+        return runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
 
     private fun launchPackage(packageName: String) {
         val intent = packageManager.getLeanbackLaunchIntentForPackage(packageName)
