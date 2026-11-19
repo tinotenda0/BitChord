@@ -85,8 +85,19 @@ private const val GRID_COLUMNS = 5
 private val HeroHeight = 292.dp
 private val Canvas = Color(0xFF0E0E11)
 
-/** The item the hero is showing, and which shelf it came from. */
-private class Featured(val item: PlexItem, val label: String)
+/** What the hero shows: a pick from Plex or iPlayer, already resolved to what's drawn and what OK does. */
+private class Featured(
+    val key: String,
+    /** "Featured on marble", "Popular on BBC iPlayer". */
+    val label: String,
+    val title: String,
+    val subtitle: String,
+    val summary: String,
+    val backdrop: String?,
+    /** The hero button's label. */
+    val action: String,
+    val open: () -> Unit,
+)
 
 @Composable
 fun HomeScreen(
@@ -94,6 +105,8 @@ fun HomeScreen(
     favourites: List<String>,
     homePresses: Int,
     plex: PlexUi,
+    heroSource: HeroSource,
+    iplayer: List<IPlayerItem>,
     nowPlaying: NowPlayingInfo?,
     actions: HomeActions,
 ) {
@@ -108,9 +121,37 @@ fun HomeScreen(
     val serverName = server?.name?.ifBlank { null } ?: "Plex"
     val newLabel = "New on $serverName"
 
-    // The hero shows off what's on the server — not what's mid-watch, which has
-    // its own row — moving on to the next pick every few seconds.
-    val showcase = linked?.featured.orEmpty()
+    // The hero shows off what's on the server, or what's popular on iPlayer —
+    // not what's mid-watch, which has its own row — moving on every few seconds.
+    val plexPicks = linked?.featured.orEmpty()
+    val showcase = remember(heroSource, plexPicks, iplayer, server) {
+        when (heroSource) {
+            HeroSource.IPlayer -> iplayer.map { item ->
+                Featured(
+                    key = "iplayer:" + item.id,
+                    label = "Popular on BBC iPlayer",
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    summary = item.summary,
+                    backdrop = item.image,
+                    action = "Open iPlayer",
+                    open = actions.openIPlayer,
+                )
+            }
+            HeroSource.Plex -> plexPicks.map { item ->
+                Featured(
+                    key = "plex:" + item.ratingKey,
+                    label = "Featured on $serverName",
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    summary = item.summary,
+                    backdrop = server?.image(item.backdrop, 1280, 720),
+                    action = "Open in Plex",
+                    open = { actions.openPlexItem(item) },
+                )
+            }
+        }
+    }
     var heroIndex by remember(showcase) { mutableIntStateOf(0) }
     var heroFocused by remember { mutableStateOf(false) }
     // Moves on by itself only while nobody is on the hero; a manual step, or
@@ -123,7 +164,7 @@ fun HomeScreen(
     fun step(by: Int) {
         if (showcase.isNotEmpty()) heroIndex = (heroIndex + by + showcase.size) % showcase.size
     }
-    val shown = showcase.getOrNull(heroIndex)?.let { Featured(it, "Featured on $serverName") }
+    val shown = showcase.getOrNull(heroIndex)
 
     var focusedApp by remember { mutableStateOf<TvApp?>(null) }
     var menuFor by remember { mutableStateOf<TvApp?>(null) }
@@ -164,7 +205,7 @@ fun HomeScreen(
             else (listState.firstVisibleItemScrollOffset / 500f).coerceIn(0f, 1f)
         }
     }
-    val backdrop = server?.image(shown?.item?.backdrop, 1280, 720)
+    val backdrop = shown?.backdrop
     // Without a backdrop the canvas still picks up colour, from the focused app.
     val tint by animateColorAsState(
         targetValue = if (backdrop == null) focusedApp?.tint ?: Glass.CanvasTop else Color.Transparent,
@@ -205,6 +246,7 @@ fun HomeScreen(
                     shown = shown,
                     position = heroIndex to showcase.size,
                     plex = plex,
+                    heroSource = heroSource,
                     nowPlaying = nowPlaying,
                     actions = actions,
                     onHomeMenu = { homeMenu = true },
@@ -296,6 +338,8 @@ fun HomeScreen(
         if (homeMenu) {
             HomeMenu(
                 plex = plex,
+                heroSource = heroSource,
+                onHeroSource = { homeMenu = false; actions.heroSourceChanged(it) },
                 onSettings = { homeMenu = false; actions.settings() },
                 onConnect = { homeMenu = false; actions.connectPlex() },
                 onDisconnect = { homeMenu = false; actions.disconnectPlex() },
@@ -366,6 +410,7 @@ private fun Hero(
     shown: Featured?,
     position: Pair<Int, Int>,
     plex: PlexUi,
+    heroSource: HeroSource,
     nowPlaying: NowPlayingInfo?,
     actions: HomeActions,
     onHomeMenu: () -> Unit,
@@ -402,8 +447,8 @@ private fun Hero(
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PillButton(
-                    label = "Open in Plex",
-                    onClick = { actions.openPlexItem(shown.item) },
+                    label = shown.action,
+                    onClick = shown.open,
                     modifier = Modifier
                         .onFocusChanged { browse.onFocusChanged(it.isFocused) }
                         // While the hero has focus, left and right page through the
@@ -425,7 +470,7 @@ private fun Hero(
         } else {
             Text(time, style = Type.Clock.copy(fontSize = 64.sp, lineHeight = 68.sp, letterSpacing = (-1.2).sp), color = Glass.TextPrimary)
             Text(date, style = Type.Headline.copy(fontWeight = FontWeight.W500), color = Glass.TextSecondary)
-            if (plex is PlexUi.NotLinked) {
+            if (plex is PlexUi.NotLinked && heroSource == HeroSource.Plex) {
                 Spacer(Modifier.height(18.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PillButton("Connect Plex", onClick = actions.connectPlex)
@@ -442,13 +487,13 @@ private fun Hero(
 private fun HeroText(shown: Featured) {
     AnimatedContent(
         targetState = shown,
-        contentKey = { it.item.ratingKey + it.label },
+        contentKey = { it.key },
         // Out, then in: two titles of different lengths crossfading on top of
         // each other read as one garbled block.
         transitionSpec = { fadeIn(tween(320, delayMillis = 220)) togetherWith fadeOut(tween(200)) },
         label = "hero",
     ) { featured ->
-        val item = featured.item
+        val item = featured
         Column(modifier = Modifier.widthIn(max = 460.dp)) {
             Text(featured.label, style = Type.Callout, color = Glass.TextSecondary)
             Text(
@@ -464,14 +509,6 @@ private fun HeroText(shown: Featured) {
             if (item.summary.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(item.summary, style = Type.Callout, color = Glass.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            if (item.progress != null) {
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ProgressBar(item.progress, Modifier.width(160.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("${item.minutesLeft} min left", style = Type.Caption, color = Glass.TextSecondary)
-                }
             }
         }
     }
@@ -813,10 +850,12 @@ private fun AppMenu(
     }
 }
 
-/** The settings button: the TV's own settings, and Marble Home's one setting, Plex. */
+/** The settings button: the TV's own settings, where the hero's picks come from, and Plex. */
 @Composable
 private fun HomeMenu(
     plex: PlexUi,
+    heroSource: HeroSource,
+    onHeroSource: (HeroSource) -> Unit,
     onSettings: () -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
@@ -825,6 +864,10 @@ private fun HomeMenu(
     Sheet(onDismiss) {
         Text("Marble Home", style = Type.Headline, color = Glass.TextPrimary, modifier = Modifier.padding(start = 6.dp, bottom = 10.dp, top = 2.dp))
         MenuRow("TV settings", first = true, onClick = onSettings)
+        when (heroSource) {
+            HeroSource.Plex -> MenuRow("Feature BBC iPlayer instead of Plex") { onHeroSource(HeroSource.IPlayer) }
+            HeroSource.IPlayer -> MenuRow("Feature Plex instead of BBC iPlayer") { onHeroSource(HeroSource.Plex) }
+        }
         if (plex is PlexUi.Linked) {
             val name = plex.server.name.ifBlank { "Plex" }
             MenuRow("Disconnect $name", onClick = onDisconnect)

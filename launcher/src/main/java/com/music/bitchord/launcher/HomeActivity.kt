@@ -40,6 +40,9 @@ sealed interface PlexUi {
     ) : PlexUi
 }
 
+/** Where the hero's picks come from. */
+enum class HeroSource { Plex, IPlayer }
+
 /** The TV's home: what HOME opens, and where every app returns to. */
 class HomeActivity : ComponentActivity() {
     private var apps by mutableStateOf<List<TvApp>>(emptyList())
@@ -47,6 +50,9 @@ class HomeActivity : ComponentActivity() {
     /** Bumped each time HOME is pressed while already home, to send focus back to the top. */
     private var homePresses by mutableIntStateOf(0)
     private var plex by mutableStateOf<PlexUi>(PlexUi.NotLinked)
+    /** The hero's source as chosen in the menu; null until someone chooses. */
+    private var chosenHeroSource by mutableStateOf<HeroSource?>(null)
+    private var iplayer by mutableStateOf<List<IPlayerItem>>(emptyList())
     private lateinit var store: Favourites
     private lateinit var account: PlexAccount
     private lateinit var plexApi: PlexApi
@@ -65,6 +71,7 @@ class HomeActivity : ComponentActivity() {
         plexApi = PlexApi(account.clientId)
         nowPlaying = NowPlaying(this)
         account.server()?.let { plex = PlexUi.Linked(it) }
+        chosenHeroSource = store.heroSource()
         // Home has nowhere to go back to.
         onBackPressedDispatcher.addCallback(this) { }
 
@@ -75,6 +82,8 @@ class HomeActivity : ComponentActivity() {
                 favourites = favourites,
                 homePresses = homePresses,
                 plex = plex,
+                heroSource = heroSource(),
+                iplayer = iplayer,
                 nowPlaying = playing,
                 actions = HomeActions(
                     launch = { app -> start(app.launch) },
@@ -102,6 +111,14 @@ class HomeActivity : ComponentActivity() {
                         if (info.playing) controls.pause() else controls.play()
                     },
                     openNowPlaying = { info -> launchPackage(info.packageName) },
+                    openIPlayer = {
+                        IPLAYER_PACKAGES.firstOrNull { pkg -> apps.any { it.packageName == pkg } }?.let(::launchPackage)
+                    },
+                    heroSourceChanged = { source ->
+                        chosenHeroSource = source
+                        store.setHeroSource(source)
+                        lifecycleScope.launch { refreshIPlayer() }
+                    },
                 ),
             )
         }
@@ -125,6 +142,7 @@ class HomeActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     refreshPlex()
+                    refreshIPlayer()
                     delay(5 * 60_000L)
                 }
             }
@@ -134,11 +152,6 @@ class HomeActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         nowPlaying.start()
-    }
-
-    override fun onStop() {
-        nowPlaying.stop()
-        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -172,6 +185,26 @@ class HomeActivity : ComponentActivity() {
             recentlyAdded = recent.getOrDefault(current.recentlyAdded),
             featured = featured?.getOrNull() ?: current.featured,
         )
+    }
+
+    /**
+     * What the menu chose; until then, Plex on a TV signed in to it and iPlayer
+     * on one that isn't — so a TV without Plex still has something to feature.
+     */
+    private fun heroSource(): HeroSource =
+        chosenHeroSource ?: if (plex is PlexUi.Linked) HeroSource.Plex else HeroSource.IPlayer
+
+    /** iPlayer's picks, read once per visit to home and only while the hero shows them. */
+    private suspend fun refreshIPlayer() {
+        if (heroSource() != HeroSource.IPlayer || iplayer.isNotEmpty()) return
+        iplayer = runCatching { IPlayer.popular() }.getOrDefault(emptyList())
+    }
+
+    override fun onStop() {
+        nowPlaying.stop()
+        // Fresh picks next time home comes back into view.
+        iplayer = emptyList()
+        super.onStop()
     }
 
     private fun startLinking() {
@@ -234,4 +267,6 @@ class HomeActions(
     val disconnectPlex: () -> Unit,
     val togglePlayback: (NowPlayingInfo) -> Unit,
     val openNowPlaying: (NowPlayingInfo) -> Unit,
+    val openIPlayer: () -> Unit,
+    val heroSourceChanged: (HeroSource) -> Unit,
 )

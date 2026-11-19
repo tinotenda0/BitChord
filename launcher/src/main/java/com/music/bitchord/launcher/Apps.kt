@@ -26,16 +26,24 @@ class TvApp(
 /** The TV's launchable apps, read from the package manager. Slow: call it off the main thread. */
 fun loadApps(context: Context): List<TvApp> {
     val pm = context.packageManager
-    val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-    return pm.queryIntentActivities(query, 0)
+    val tv = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0)
         .map { it.activityInfo }
+    // A few system apps a TV needs but that only register as phone apps — Fire
+    // OS's Appstore is the one that matters. Only these: the phone-app list on
+    // a Fire TV is mostly Amazon's placeholder "dummy" apps.
+    val phoneOnly = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        .map { it.activityInfo }
+        .filter { it.packageName in PHONE_ONLY_SYSTEM_APPS }
+    return (tv + phoneOnly)
         .filter { it.packageName != context.packageName }
         .distinctBy { it.packageName }
-        .map { info -> info.toTvApp(context) }
+        .map { info -> info.toTvApp(context, leanback = info in tv) }
         .sortedBy { it.label.lowercase() }
 }
 
-private fun ActivityInfo.toTvApp(context: Context): TvApp {
+private val PHONE_ONLY_SYSTEM_APPS = setOf("com.amazon.venezia")
+
+private fun ActivityInfo.toTvApp(context: Context, leanback: Boolean): TvApp {
     val pm = context.packageManager
     val banner = (loadBanner(pm) ?: applicationInfo.loadBanner(pm))?.render(BANNER_W, BANNER_H)
     val icon = loadIcon(pm).render(ICON_PX, ICON_PX)
@@ -48,7 +56,7 @@ private fun ActivityInfo.toTvApp(context: Context): TvApp {
             Color(p.getVibrantColor(p.getDominantColor(0xFF3A3A44.toInt())))
         },
         launch = Intent(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+            .addCategory(if (leanback) Intent.CATEGORY_LEANBACK_LAUNCHER else Intent.CATEGORY_LAUNCHER)
             .setClassName(packageName, name)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
     )
@@ -83,15 +91,26 @@ class Favourites(context: Context) {
 
     fun write(packages: List<String>) = prefs.edit { putString(KEY, packages.joinToString(",")) }
 
+    /** Where the hero's picks come from, once someone has chosen in the menu. */
+    fun heroSource(): HeroSource? =
+        prefs.getString(HERO_KEY, null)?.let { saved -> HeroSource.entries.firstOrNull { it.name == saved } }
+
+    fun setHeroSource(source: HeroSource) = prefs.edit { putString(HERO_KEY, source.name) }
+
     private companion object {
         const val KEY = "favourites"
+        const val HERO_KEY = "heroSource"
         val DEFAULTS = listOf(
             "com.plexapp.android",
             "org.jellyfin.androidtv",
             "com.music.bitchord.tv",
             "com.google.android.youtube.tv",
+            // Fire TV's own builds of the same apps.
+            "com.amazon.firetv.youtube",
             "com.netflix.ninja",
             "bbc.iplayer.android",
+            "uk.co.bbc.iplayer",
+            "com.amazon.avod",
             "com.disney.disneyplus",
             "com.amazon.amazonvideo.livingroom",
             "com.apple.atve.androidtv.appletv",
