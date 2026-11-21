@@ -780,12 +780,25 @@ private fun AppCard(
         if (app.banner != null) {
             Image(app.banner, app.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
+            // No banner: a full plate of the app's own colours, its icon large and rounded on it.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Brush.linearGradient(listOf(app.tint.copy(alpha = 0.55f), app.tint.copy(alpha = 0.18f)))),
+                    .background(Brush.linearGradient(listOf(app.plate.top, app.plate.bottom))),
             )
-            Image(app.icon, app.label, modifier = Modifier.fillMaxSize(0.46f))
+            val glyph = app.plate.glyph
+            if (glyph != null) {
+                Icon(glyph, app.label, tint = Color.White, modifier = Modifier.fillMaxHeight(0.46f).aspectRatio(1f))
+            } else {
+                Image(
+                    app.icon,
+                    app.label,
+                    modifier = Modifier
+                        .fillMaxHeight(0.58f)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(22)),
+                )
+            }
         }
     }
 }
