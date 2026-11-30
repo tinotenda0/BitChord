@@ -12,14 +12,14 @@ import (
 func TestRemotesDoNotTakeSpeakerSeats(t *testing.T) {
 	p := NewParty("ROLE01")
 	for i := 0; i < p.MaxMembers; i++ {
-		if _, err := p.Join(fmt.Sprintf("u%d", i), fmt.Sprintf("d%d", i), "Speaker", nil); err != nil {
+		if _, err := p.Join(fmt.Sprintf("u%d", i), fmt.Sprintf("d%d", i), "Speaker", nil, ""); err != nil {
 			t.Fatalf("speaker %d refused: %v", i, err)
 		}
 	}
-	if _, err := p.Join("u_extra", "d_extra", "Extra", nil); err == nil {
+	if _, err := p.Join("u_extra", "d_extra", "Extra", nil, ""); err == nil {
 		t.Fatalf("a full party must refuse another speaker")
 	}
-	r, err := p.JoinAs("u_r", "d_r", "Remote", nil, protocol.RoleRemote)
+	r, err := p.JoinAs("u_r", "d_r", "Remote", nil, protocol.RoleRemote, "")
 	if err != nil {
 		t.Fatalf("a full party must still take a remote: %v", err)
 	}
@@ -33,13 +33,13 @@ func TestRemotesDoNotTakeSpeakerSeats(t *testing.T) {
 
 func TestRemotesAreLimitedSeparately(t *testing.T) {
 	p := NewParty("ROLE02")
-	_, _ = p.Join("host", "dh", "Host", nil)
+	_, _ = p.Join("host", "dh", "Host", nil, "")
 	for i := 0; i < config.MaxRemotes; i++ {
-		if _, err := p.JoinAs(fmt.Sprintf("u%d", i), fmt.Sprintf("d%d", i), "Remote", nil, protocol.RoleRemote); err != nil {
+		if _, err := p.JoinAs(fmt.Sprintf("u%d", i), fmt.Sprintf("d%d", i), "Remote", nil, protocol.RoleRemote, ""); err != nil {
 			t.Fatalf("remote %d refused: %v", i, err)
 		}
 	}
-	_, err := p.JoinAs("u_x", "d_x", "Remote", nil, protocol.RoleRemote)
+	_, err := p.JoinAs("u_x", "d_x", "Remote", nil, protocol.RoleRemote, "")
 	if pe, ok := err.(*PartyError); !ok || pe.Code != "remotes_full" {
 		t.Fatalf("expected remotes_full, got %v", err)
 	}
@@ -47,11 +47,11 @@ func TestRemotesAreLimitedSeparately(t *testing.T) {
 
 func TestHostPassesToASpeakerBeforeARemote(t *testing.T) {
 	p := NewParty("ROLE03")
-	host, _ := p.Join("u1", "d1", "Host", nil)
+	host, _ := p.Join("u1", "d1", "Host", nil, "")
 	// The remote joined first, so plain join order would pick it.
-	remote, _ := p.JoinAs("u2", "d2", "Remote", nil, protocol.RoleRemote)
+	remote, _ := p.JoinAs("u2", "d2", "Remote", nil, protocol.RoleRemote, "")
 	remote.JoinedAtMs = host.JoinedAtMs - 1
-	speaker, _ := p.Join("u3", "d3", "Speaker", nil)
+	speaker, _ := p.Join("u3", "d3", "Speaker", nil, "")
 
 	p.Remove(host.MemberId)
 	if !speaker.IsHost || remote.IsHost {
@@ -64,8 +64,8 @@ func TestHostPassesToASpeakerBeforeARemote(t *testing.T) {
 
 func TestOnlyRemotesLeftStillHaveAHostButNoClock(t *testing.T) {
 	p := NewParty("ROLE04")
-	host, _ := p.Join("u1", "d1", "Host", nil)
-	remote, _ := p.JoinAs("u2", "d2", "Remote", nil, protocol.RoleRemote)
+	host, _ := p.Join("u1", "d1", "Host", nil, "")
+	remote, _ := p.JoinAs("u2", "d2", "Remote", nil, protocol.RoleRemote, "")
 
 	p.Remove(host.MemberId)
 	if !remote.IsHost {
@@ -79,7 +79,7 @@ func TestOnlyRemotesLeftStillHaveAHostButNoClock(t *testing.T) {
 	}
 
 	// The first speaker to arrive takes the party over, and becomes its clock.
-	speaker, _ := p.Join("u3", "d3", "Speaker", nil)
+	speaker, _ := p.Join("u3", "d3", "Speaker", nil, "")
 	if !speaker.IsHost || remote.IsHost {
 		t.Errorf("a speaker joining a party held by a remote must take it over")
 	}
@@ -90,10 +90,10 @@ func TestOnlyRemotesLeftStillHaveAHostButNoClock(t *testing.T) {
 
 func TestHostSwitchingToRemoteHandsOverTheParty(t *testing.T) {
 	p := NewParty("ROLE05")
-	host, _ := p.Join("u1", "d1", "Host", nil)
-	speaker, _ := p.Join("u2", "d2", "Speaker", nil)
+	host, _ := p.Join("u1", "d1", "Host", nil, "")
+	speaker, _ := p.Join("u2", "d2", "Speaker", nil, "")
 
-	again, err := p.JoinAs("u1", "d1", "Host", nil, protocol.RoleRemote)
+	again, err := p.JoinAs("u1", "d1", "Host", nil, protocol.RoleRemote, "")
 	if err != nil {
 		t.Fatalf("rejoining as a remote was refused: %v", err)
 	}
@@ -110,8 +110,8 @@ func TestHostSwitchingToRemoteHandsOverTheParty(t *testing.T) {
 func playingParty(t *testing.T) (*Party, *Member, *Member) {
 	t.Helper()
 	p := NewParty("ROLE06")
-	host, _ := p.Join("u1", "d1", "Host", nil)
-	remote, _ := p.JoinAs("u2", "d2", "Remote", nil, protocol.RoleRemote)
+	host, _ := p.Join("u1", "d1", "Host", nil, "")
+	remote, _ := p.JoinAs("u2", "d2", "Remote", nil, protocol.RoleRemote, "")
 	track := &Track{VideoId: "song"}
 	p.Playback.SetTrack(&host.MemberId, track, 0, true, nil, nil)
 	now := clock.NowMs()
@@ -183,10 +183,10 @@ func TestReanchorIgnoresWhatItShould(t *testing.T) {
 
 func TestCapacityCannotShrinkBelowSpeakers(t *testing.T) {
 	p := NewParty("ROLE07")
-	host, _ := p.Join("u1", "d1", "Host", nil)
-	_, _ = p.Join("u2", "d2", "Speaker", nil)
-	_, _ = p.JoinAs("u3", "d3", "Remote", nil, protocol.RoleRemote)
-	_, _ = p.JoinAs("u4", "d4", "Remote", nil, protocol.RoleRemote)
+	host, _ := p.Join("u1", "d1", "Host", nil, "")
+	_, _ = p.Join("u2", "d2", "Speaker", nil, "")
+	_, _ = p.JoinAs("u3", "d3", "Remote", nil, protocol.RoleRemote, "")
+	_, _ = p.JoinAs("u4", "d4", "Remote", nil, protocol.RoleRemote, "")
 	if err := p.SetMaxMembers(host, 2); err != nil {
 		t.Errorf("two speakers fit in a party of two, remotes aside: %v", err)
 	}

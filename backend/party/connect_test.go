@@ -191,8 +191,8 @@ func TestTransferMovesTheOutputAndLeavesRoomToLoad(t *testing.T) {
 
 func TestTransferIsOnlyForConnect(t *testing.T) {
 	p := NewParty("JAM001")
-	host, _ := p.Join("u1", "d1", "Host", nil)
-	other, _ := p.Join("u2", "d2", "Other", nil)
+	host, _ := p.Join("u1", "d1", "Host", nil, "")
+	other, _ := p.Join("u2", "d2", "Other", nil, "")
 	other.Connected = true
 	if err := p.Transfer(other.MemberId); err == nil {
 		t.Fatalf("a jam has no single output to move")
