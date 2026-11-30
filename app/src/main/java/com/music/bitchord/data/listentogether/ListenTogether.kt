@@ -900,8 +900,6 @@ object ListenTogether {
     @Volatile
     var localPlaybackActive: Boolean = false
 
-    private lateinit var appContext: Context
-
     private val _connectEnabled = MutableStateFlow(true)
 
     /**

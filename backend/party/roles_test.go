@@ -93,7 +93,7 @@ func TestHostSwitchingToRemoteHandsOverTheParty(t *testing.T) {
 	host, _ := p.Join("u1", "d1", "Host", nil, "")
 	speaker, _ := p.Join("u2", "d2", "Speaker", nil, "")
 
-	again, err := p.JoinAs("u1", "d1", "Host", nil, protocol.RoleRemote, "")
+	again, err := p.JoinAs("u1", "d1", "Host", nil, protocol.RoleRemote, host.Token)
 	if err != nil {
 		t.Fatalf("rejoining as a remote was refused: %v", err)
 	}
