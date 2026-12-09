@@ -201,7 +201,16 @@ function sample(): void {
   if (session && session.videoId !== videoId) close();
   // Fork, Connect: a song shown from another device is that device's play, not this tab's.
   if (remotePlayer.active && session) close();
-  if (!videoId || status !== 'playing' || remotePlayer.active) return;
+  if (!videoId || remotePlayer.active) return;
+  if (status === 'paused') {
+    if (session && session.videoId === videoId) {
+      const audio = getAudio();
+      if (audio) session.heard = Math.max(session.heard, audio.currentTime);
+      void flush(session, session.heard);
+    }
+    return;
+  }
+  if (status !== 'playing') return;
 
   if (!session) {
     if (opening === videoId || !VIDEO_ID.test(videoId)) return;
@@ -255,13 +264,20 @@ export function startHistoryReporting(): () => void {
   const onHide = () => {
     if (document.visibilityState === 'hidden' && session) void flush(session, session.heard);
   };
+  const onUnload = () => {
+    const audio = getAudio();
+    if (session && audio) session.heard = Math.max(session.heard, audio.currentTime);
+    close();
+  };
   document.addEventListener('visibilitychange', onHide);
+  window.addEventListener('beforeunload', onUnload);
   return () => {
     offPlayer();
     offSettings();
     offEnded();
     clearInterval(timer);
     document.removeEventListener('visibilitychange', onHide);
+    window.removeEventListener('beforeunload', onUnload);
     close();
   };
 }
