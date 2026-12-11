@@ -12,4 +12,9 @@ export const config = {
   partyServerUrl: import.meta.env.VITE_PARTY_SERVER_URL ?? '',
   /** Fork: marble's gateway, for Connect's sign-in check and listening stats. */
   marbleGatewayUrl: (import.meta.env.VITE_MARBLE_GATEWAY_URL || 'https://api.tinotenda.co').replace(/\/+$/, ''),
+  /**
+   * Running in the desktop app (web/desktop), whose preload sets this flag.
+   * The app is its own bridge there, so nothing asks for the extension.
+   */
+  desktop: typeof window !== 'undefined' && !!(window as { bitchordDesktop?: unknown }).bitchordDesktop,
 } as const;
