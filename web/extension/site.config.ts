@@ -4,6 +4,9 @@ export const PRODUCTION_ORIGIN = 'https://music.tinotenda.co';
 /** The same site at its Cloudflare Pages address (the production branch's deploy). Fork: ours. */
 const PAGES_ORIGIN = 'https://marble-player.pages.dev';
 
+/** Fork: the fixed preview address. Whatever is pushed to the `preview` branch deploys here. */
+const PREVIEW_ORIGIN = 'https://preview.marble-player.pages.dev';
+
 /** The Vite dev server (web/app/vite.config.ts pins the port). */
 const DEV_ORIGIN = 'http://localhost:5173';
 
@@ -19,7 +22,7 @@ const DEV_ORIGIN = 'http://localhost:5173';
  */
 export const SITE_ORIGINS: string[] = (
   process.env.BITCHORD_SITE_ORIGINS ??
-  [PRODUCTION_ORIGIN, PAGES_ORIGIN, ...(process.env.BITCHORD_STORE_BUILD === '1' ? [] : [DEV_ORIGIN])].join(',')
+  [PRODUCTION_ORIGIN, PAGES_ORIGIN, PREVIEW_ORIGIN, ...(process.env.BITCHORD_STORE_BUILD === '1' ? [] : [DEV_ORIGIN])].join(',')
 )
   .split(',')
   .map((o) => o.trim().replace(/\/+$/, ''))
