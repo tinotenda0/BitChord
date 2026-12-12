@@ -975,6 +975,16 @@ class CrossfadeController(
     }
 
     /**
+     * Nothing is blended while this holds: in a party every member would start the next
+     * track at a moment of their own, and under Karaoke the cut runs on one deck only. Each
+     * side ends as a straight cut; the user's mix settings are left as they are.
+     */
+    private fun mixingHeld(): Boolean =
+        // Fork: a jam, that is. Connect has one speaker, which is the clock, and its
+        // transitions are its own to mix like any other device's.
+        ListenTogether.state.value.inJam || AppSettings.karaokeEnabled.value
+
+    /**
      * Puts the Automix window on the seek bar for a track that is not playing.
      *
      * The marker comes out of the same plan that arms a transition, and that
@@ -986,14 +996,14 @@ class CrossfadeController(
      * playing is left for the playing path to decide.
      */
     private fun refreshMarkerWhilePaused(player: ExoPlayer) {
-        if (!AppSettings.automixActive) return
+        if (!AppSettings.smartFadeEnabled.value) return
         val now = SystemClock.elapsedRealtime()
         // The mix popup reads the same plan, and someone looking at it is
         // waiting on the next answer rather than glancing at a marker.
         val step = if (AppSettings.mixViewOpen.value) IDLE_STEP_MS else PAUSED_MARKER_STEP_MS
         if (now - pausedMarkerAt < step) return
         pausedMarkerAt = now
-        if (versionSwapActive() || ListenTogether.state.value.inParty) return
+        if (versionSwapActive() || mixingHeld()) return
         if (!player.hasNextMediaItem() || player.repeatMode == Player.REPEAT_MODE_ONE) return
         // A queue restored paused is not prepared yet, so the player has no
         // duration until play: the runtime the item was queued with stands in,
@@ -1043,9 +1053,7 @@ class CrossfadeController(
         // but a request made a tick before the party started would otherwise
         // run to completion: a whole-track decode and two model passes, spent
         // on a transition that cannot happen.
-        // A jam, that is: Connect has one speaker, which is the clock, and its
-        // transitions are its own to mix like any other device's.
-        if (ListenTogether.state.value.inJam) {
+        if (mixingHeld()) {
             // Left behind by the last pair planned before the party started.
             // The marker describes a transition that is no longer going to
             // happen, and the flag a mix that is no longer running; both would
@@ -1086,7 +1094,7 @@ class CrossfadeController(
         // measurement is the same either way, so it may as well be made during
         // the loop rather than after it.
         if (player.repeatMode == Player.REPEAT_MODE_ONE) {
-            if (AppSettings.automixActive) requestAnalysisAround(player, duration)
+            if (AppSettings.smartFadeEnabled.value) requestAnalysisAround(player, duration)
             // Stale otherwise: the marker would keep describing the transition
             // planned for this pair before the loop went on, at a point the
             // playhead now runs past on every lap without anything happening.
@@ -1098,7 +1106,7 @@ class CrossfadeController(
         // length: it decides its own duration from each pair of tracks (beats,
         // tempo, structure), so requiring a nonzero [AppSettings.crossfadeSeconds]
         // first would tie an automatic feature to a manual one it doesn't use.
-        if (AppSettings.automixActive) {
+        if (AppSettings.smartFadeEnabled.value) {
             considerSmartTransition(duration)
             return
         }
@@ -1993,7 +2001,7 @@ class CrossfadeController(
         // [configuredFadeMs] at zero, and reading that as "turned off" would
         // end every Automix on its first tick.
         val settingSwitchedOff = if (smartFadeActive) {
-            !AppSettings.automixActive
+            !AppSettings.smartFadeEnabled.value
         } else {
             configuredFadeMs() <= 0L
         }
@@ -3006,7 +3014,7 @@ class CrossfadeController(
         val player = active()
         val item = player.currentMediaItem
         val text = when {
-            !AppSettings.automixActive || item == null || ListenTogether.state.value.inParty -> null
+            !AppSettings.smartFadeEnabled.value || item == null || mixingHeld() -> null
             else -> describeAutomix(player, item)
         }
         if (AppSettings.automixDetail.value != text) AppSettings.automixDetail.value = text
@@ -3186,7 +3194,7 @@ class CrossfadeController(
 
     /** Still a next track, still playing, still switched on — by whichever setting armed this one. */
     private fun stillWorthFading(): Boolean {
-        val stillOn = if (smartFadeActive) AppSettings.automixActive else configuredFadeMs() > 0L
+        val stillOn = if (smartFadeActive) AppSettings.smartFadeEnabled.value else configuredFadeMs() > 0L
         return stillOn && (outgoing ?: active()).hasNextMediaItem()
     }
 
@@ -3213,7 +3221,7 @@ class CrossfadeController(
 
     // ---- Numbers ------------------------------------------------------------
 
-    private fun configuredFadeMs(): Long = AppSettings.effectiveCrossfadeSeconds * 1000L
+    private fun configuredFadeMs(): Long = AppSettings.crossfadeSeconds.value * 1000L
 
     /**
      * The configured length, kept off tracks too short to spend it on. A fade
@@ -3883,7 +3891,7 @@ class CrossfadeController(
         if (player !== active() ||
             player.currentMediaItemIndex != easeItemIndex ||
             position < easeNextAtMs - 2 * easeStepMs ||
-            ListenTogether.state.value.inParty
+            mixingHeld()
         ) {
             endEase()
             return
