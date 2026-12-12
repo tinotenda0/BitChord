@@ -70,7 +70,11 @@ if (addonAuthServer.isEmpty()) {
 }
 
 // See the root build.gradle.kts: one version for the phone and its watch app.
-val betaSuffix = rootProject.extra["bitchordBetaSuffix"] as String
+// Fork: not on a CI-stamped build. The stamp is the exact version the releases feed
+// announces, and the in-app check wants an exact match, so "-beta1" on the end made
+// every installed build look out of date and offer itself again forever.
+val betaSuffix = if (providers.gradleProperty("bitchord.version").isPresent) ""
+    else rootProject.extra["bitchordBetaSuffix"] as String
 
 android {
     namespace = "com.music.bitchord"
