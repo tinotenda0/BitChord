@@ -813,6 +813,12 @@ class PartySync(
                 // An empty party (a fresh one, or one the server lost on a
                 // restart): this device is what is playing, so it says so.
                 track == null -> if (exo.currentMediaItem != null) onLocalIntent()
+                // Fork: the party's song is only this device's own last report, not
+                // a handover. It goes stale whenever the app stops before a report
+                // lands (a car on mobile data), and loading it put the same old song
+                // on at the start of every drive. What this device restored is newer.
+                exo.currentMediaItem != null &&
+                    (target.updatedBy == null || target.updatedBy == me) -> onLocalIntent()
                 // Handed playback: take the party's song from where it is.
                 exo.currentMediaItem?.mediaId != track.videoId -> {
                     startPending = target.isPlaying
@@ -1307,7 +1313,14 @@ class PartySync(
         desiredUpcoming.forEachIndexed { index, track ->
             val localIndex = currentIndex + 1 + index
             val item = exo.getMediaItemAt(localIndex)
-            val tier = if (track.fromAutoplay) QueueTier.AUTOPLAY else QueueTier.USER_QUEUE
+            // Fork: the same three sections [PartyTrack.toSong] reads. Upstream has no
+            // fromContext, so everything not AutoPlay became "queued by hand" here,
+            // and an album synced from Connect then survived every song picked after it.
+            val tier = when {
+                track.fromAutoplay -> QueueTier.AUTOPLAY
+                track.fromContext -> QueueTier.CONTEXT
+                else -> QueueTier.USER_QUEUE
+            }
             if (item.queueTier != tier) {
                 exo.replaceMediaItems(
                     localIndex,
