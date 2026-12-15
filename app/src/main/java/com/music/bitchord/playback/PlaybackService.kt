@@ -2336,7 +2336,10 @@ class PlaybackService : MediaLibraryService() {
         // toggles, as in a jam.
         scope.launch {
             ListenTogether.state
-                .map { if (it.isConnect && it.isClock) it.code + it.you?.memberId else null }
+                // Fork: and live. Arriving sets the state before the socket is up, and
+                // a control sent then is dropped, so the party kept AutoPlay off and the
+                // next command from another device turned it off here too.
+                .map { if (it.isConnect && it.isClock && it.live) it.code + it.you?.memberId else null }
                 .distinctUntilChanged()
                 .collect { arrival ->
                     if (arrival == null) return@collect
