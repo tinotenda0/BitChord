@@ -1755,12 +1755,7 @@ function bindElement(deck: Deck, n: number) {
       if (inFront()) updatePositionState();
     });
   }
-  element.addEventListener('play', () => {
-    if (inFront() && 'mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
-  });
-  element.addEventListener('pause', () => {
-    if (inFront() && 'mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
-  });
+  // Fork: the system's play state is no longer set from these events; see [syncSessionState].
 }
 
 // ---- Media Session (prompt §5.2 step 6) ---------------------------------------------
@@ -1793,10 +1788,12 @@ function updateMediaSession(track: NowPlaying | null) {
   };
   const player = () => usePlayer.getState();
   // Through the store, so a party hears about them like any other press.
-  // A loop mix holds the elements paused while it plays: that's playing, for the keys.
-  const sounding = () => graph?.dj.loopMixing || getAudio()?.paused === false;
-  handle('play', () => !sounding() && player().togglePlay());
-  handle('pause', () => sounding() && player().togglePlay());
+  // Fork: asked of the store, not the element: as a Connect remote the element is
+  // paused while the other device plays, so pause did nothing and play paused it.
+  handle('play', () => !playingForKeys() && player().togglePlay());
+  handle('pause', () => playingForKeys() && player().togglePlay());
+  usePlayer.subscribe(syncSessionState);
+  syncSessionState();
   handle('seekto', (details) => {
     if (details.seekTime !== undefined) player().seek(details.seekTime);
   });
@@ -1806,7 +1803,51 @@ function updateMediaSession(track: NowPlaying | null) {
   handle('nexttrack', () => player().next());
 }
 
+/**
+ * Fork: whether the media keys should treat the music as playing. A loop mix holds
+ * the elements paused while it plays, and a Connect remote's store shows the other
+ * device; either way the store's status is what the listener sees.
+ */
+function playingForKeys(): boolean {
+  const { status } = usePlayer.getState();
+  return !!graph?.dj.loopMixing || status === 'playing' || status === 'buffering';
+}
+
+let sessionPlaying: boolean | null = null;
+let sessionTrack: string | null = null;
+
+/**
+ * Fork: the system's play state, from the store. Windows turns a media key into
+ * "play" or "pause" by this, and it used to come from the front element's events,
+ * which missed deck swaps, loads and Connect: the key then did the wrong thing or nothing.
+ */
+function syncSessionState() {
+  if (!('mediaSession' in navigator)) return;
+  const playing = playingForKeys();
+  const track = usePlayer.getState().nowPlaying?.videoId ?? null;
+  if (playing === sessionPlaying && track === sessionTrack) return;
+  sessionPlaying = playing;
+  sessionTrack = track;
+  navigator.mediaSession.playbackState = track ? (playing ? 'playing' : 'paused') : 'none';
+  updatePositionState();
+}
+
 function updatePositionState() {
+  // Fork: a Connect remote shows the other device's song, not its own element's.
+  const remoteTimeline = getRemoteTimeline();
+  if (remoteTimeline) {
+    if (!('mediaSession' in navigator) || remoteTimeline.durationSec <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: remoteTimeline.durationSec,
+        playbackRate: 1,
+        position: Math.min(Math.max(0, remoteTimeline.sec), remoteTimeline.durationSec),
+      });
+    } catch {
+      // Out of range for a moment; the next change corrects it.
+    }
+    return;
+  }
   const audio = getAudio();
   if (!audio || !('mediaSession' in navigator) || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
   try {
