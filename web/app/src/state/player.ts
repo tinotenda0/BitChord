@@ -1891,6 +1891,55 @@ export function getRemoteTimeline(): { sec: number; durationSec: number; paused:
 
 const REMOTE_SOURCE: QueueSource = { title: 'Connect', type: 'queue' };
 
+/**
+ * Fork: Chrome lists a tab with the system's media controls (Windows' media keys and
+ * flyout) only while something in it plays. A remote plays nothing, so the keys went
+ * elsewhere or nowhere. While it shows another device, a silent loop keeps it listed;
+ * the keys then reach the handlers above, which drive that device.
+ */
+let sessionKeeper: HTMLAudioElement | null = null;
+
+function silentLoopUrl(): string {
+  const samples = 8000; // one second at 8 kHz, 16-bit mono, all zero
+  const bytes = new Uint8Array(44 + samples * 2);
+  const view = new DataView(bytes.buffer);
+  const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + samples * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 16000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, samples * 2, true);
+  return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+}
+
+function keepSessionAlive(playing: boolean) {
+  if (!playing) {
+    sessionKeeper?.pause();
+    return;
+  }
+  if (!sessionKeeper) {
+    sessionKeeper = new Audio(silentLoopUrl());
+    sessionKeeper.loop = true;
+  }
+  // Refused until the page has had a click: the controls appear from then on.
+  if (sessionKeeper.paused) void sessionKeeper.play().catch(() => {});
+}
+
+function dropSessionKeeper() {
+  if (!sessionKeeper) return;
+  sessionKeeper.pause();
+  URL.revokeObjectURL(sessionKeeper.src);
+  sessionKeeper = null;
+}
+
 export const remotePlayer = {
   /** Shows [view]; nothing plays here. */
   mirror(view: RemoteView): void {
@@ -1916,6 +1965,10 @@ export const remotePlayer = {
       // The seek bar and lyrics re-read their clock when this changes: on the way in, not every tick.
       ...(entering && { deck: state.deck + 1 }),
     });
+    // Fork: the system's media controls show the other device too.
+    if (entering || state.nowPlaying?.videoId !== entry?.videoId) updateMediaSession(usePlayer.getState().nowPlaying);
+    updatePositionState();
+    keepSessionAlive(view.isPlaying);
   },
   /** Back to this tab's own player, paused on what the other device was playing. */
   release(): void {
@@ -1926,6 +1979,7 @@ export const remotePlayer = {
     const { volume, muted } = loadSettings();
     usePlayer.setState((s) => ({ status: s.nowPlaying ? 'paused' : 'idle', volume, muted, deck: s.deck + 1 }));
     applyVolumes();
+    dropSessionKeeper();
   },
   get active(): boolean {
     return remoteHead !== null;
