@@ -2478,7 +2478,7 @@ class PlaybackService : MediaLibraryService() {
         } else {
             val replacement = StableSessionPlayer(next, artwork = ::squareStills, shownParameters = ::carSpeed, reportOwnJumps = { !inCar })
             sessionFacade = replacement
-            StableSessionPlayer.running = replacement
+            if (remotePlayer == null) StableSessionPlayer.running = replacement
             // A party remote holds the session; the facade goes back in when it stops being one.
             if (remotePlayer == null) mediaSession?.player = replacement
         }
@@ -2503,6 +2503,10 @@ class PlaybackService : MediaLibraryService() {
                         val stand = PartyRemotePlayer(scope)
                         remotePlayer = stand
                         session.player = stand
+                        // Fork: the phone's own scrubber reads this facade for its position; while
+                        // another device plays, the facade is this phone's paused player, and every
+                        // song's bar sat where this phone last stopped. Its controller is right.
+                        StableSessionPlayer.running = null
                         stand.addListener(object : Player.Listener {
                             override fun onEvents(player: Player, events: Player.Events) {
                                 if (remotePlayer === stand) publishWidgetState()
@@ -2529,7 +2533,10 @@ class PlaybackService : MediaLibraryService() {
                         }
                         if (ListenTogether.state.value.isRemote) return@collect
                         remotePlayer = null
-                        sessionFacade?.let { session.player = it }
+                        sessionFacade?.let {
+                            session.player = it
+                            StableSessionPlayer.running = it
+                        }
                         stand.release()
                         publishWidgetState()
                     }
