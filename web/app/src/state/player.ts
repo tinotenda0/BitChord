@@ -1580,21 +1580,27 @@ async function swapVersion(entry: QueueEntry, target: Track, map: { map(ms: numb
 const SOURCE_MERGE_DURATION_SEC = 0.75;
 const MERGE_STEP_MS = 16;
 
-function waitForAudioSeek(audio: HTMLAudioElement, targetSec: number, timeoutMs = 2500): Promise<void> {
+/** Waits until [audio] finishes seeking to [targetSec] and has future frames buffered. */
+export function waitForAudioSeek(audio: HTMLAudioElement, targetSec: number, timeoutMs = 2500): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
-    const finish = () => {
+    const ready = () => !audio.seeking && audio.readyState >= (HTMLMediaElement.HAVE_FUTURE_DATA ?? 3);
+    const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      audio.removeEventListener('seeked', finish);
-      audio.removeEventListener('canplay', finish);
-      resolve();
+      audio.removeEventListener('seeked', onEvent);
+      audio.removeEventListener('canplay', onEvent);
+      resolve(ok);
     };
-    const timer = window.setTimeout(finish, timeoutMs);
-    audio.addEventListener('seeked', finish, { once: true });
+    const onEvent = () => {
+      if (ready()) finish(true);
+    };
+    const timer = window.setTimeout(() => finish(ready()), timeoutMs);
+    audio.addEventListener('seeked', onEvent);
+    audio.addEventListener('canplay', onEvent);
     audio.currentTime = Math.max(0, targetSec);
-    if (!audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) finish();
+    if (ready()) finish(true);
   });
 }
 
@@ -1643,7 +1649,14 @@ async function swapSourceUpgrade(
   // Re-align the newly buffered lossless deck to the normal deck's live playhead before fading.
   const driftSec = Math.abs(back.audio.currentTime - front.audio.currentTime);
   if (driftSec > 0.04) {
-    await waitForAudioSeek(back.audio, front.audio.currentTime);
+    const seekReady = await waitForAudioSeek(back.audio, front.audio.currentTime);
+    if (!seekReady && back.audio.readyState < (HTMLMediaElement.HAVE_CURRENT_DATA ?? 2)) {
+      if (fade?.token === token) fade = null;
+      back.gain = 1;
+      void back.engine.stop().catch(() => {});
+      applyVolumes();
+      return 'failed';
+    }
   }
 
   if (!fade || fade.token !== token || !decks || decks[active] !== front) {
@@ -1671,9 +1684,17 @@ async function swapSourceUpgrade(
         return 'cancelled';
       }
     }
+    // Only re-seek on large drift (> 200ms), and wait for buffered frames before flipping decks
+    // so a freshly decoded Hi-Res FLAC buffer isn't flushed right as audio hands over.
     const postPlayDrift = Math.abs(back.audio.currentTime - front.audio.currentTime);
-    if (postPlayDrift > 0.045) {
-      back.audio.currentTime = Math.max(0, front.audio.currentTime);
+    if (postPlayDrift > 0.2) {
+      await waitForAudioSeek(back.audio, front.audio.currentTime);
+      if (!fade || fade.token !== token || !decks || decks[active] !== front) {
+        back.gain = 1;
+        void back.engine.stop().catch(() => {});
+        applyVolumes();
+        return 'cancelled';
+      }
     }
   }
 
