@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
@@ -86,6 +87,9 @@ internal fun ConnectDevicesSheet(
         )
     } + state.devices
         .filter { known -> state.members.none { it.deviceKey == known.deviceKey && it.app == known.app } }
+        // A browser tab that has been closed can't be woken, and every browser and profile
+        // the account was ever opened in is one: the list filled with "Chrome on Windows".
+        .filter { known -> known.app != WEB_APP || known.wakeable }
         .map {
             DeviceEntry(
                 it.deviceKey, it.app, it.deviceName, member = null, known = it,
@@ -115,7 +119,11 @@ internal fun ConnectDevicesSheet(
             groups.forEach { group ->
                 val isThisDevice = group.any { it.deviceKey.isNotBlank() && it.deviceKey == you?.deviceKey }
                 val name = group.first().deviceName
-                val icon = if (group.any { it.app == DESKTOP_APP }) Icons.Rounded.Computer else Icons.Rounded.PhoneAndroid
+                val icon = when {
+                    group.any { it.app == DESKTOP_APP || it.app == WEB_APP } -> Icons.Rounded.Computer
+                    Regex("""\btv\b|fire tv|shield|chromecast""", RegexOption.IGNORE_CASE).containsMatchIn(name) -> Icons.Rounded.Tv
+                    else -> Icons.Rounded.PhoneAndroid
+                }
                 val title = when {
                     !isThisDevice -> name
                     host.isComputer -> stringResource(Res.string.connect_this_computer, name)
@@ -131,8 +139,10 @@ internal fun ConnectDevicesSheet(
                         }
                     }
                 }
-                if (group.size == 1) {
-                    val entry = group.single()
+                // Fork: one row per build, the device's name on each. Headed groups read as
+                // every row after them belonging to that device (the TV and the browser looked
+                // like this phone's speakers).
+                group.sortedBy { it.app != "prod" }.forEach { entry ->
                     val status = statusFor(entry, outputId)
                     val label = appLabel(entry.app)
                     DeviceRow(
@@ -143,25 +153,6 @@ internal fun ConnectDevicesSheet(
                         dim = entry.sleeping,
                         onClick = act(entry),
                     )
-                } else {
-                    // Two builds of the app on one device: the device once, each
-                    // build under it.
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(start = 6.dp, top = 6.dp),
-                    )
-                    group.sortedBy { it.app != "prod" }.forEach { entry ->
-                        DeviceRow(
-                            icon = icon,
-                            title = appLabel(entry.app),
-                            subtitle = statusFor(entry, outputId),
-                            lit = entry.isOutput(outputId),
-                            dim = entry.sleeping,
-                            onClick = act(entry),
-                        )
-                    }
                 }
             }
         }
@@ -387,3 +378,4 @@ private const val VOLUME_SETTLE_MS = 1_500L
 
 /** The app id the desktop signs in to Connect with. */
 private const val DESKTOP_APP = "desktop"
+private const val WEB_APP = "web"

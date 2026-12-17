@@ -350,10 +350,42 @@ function connectDeviceKey(): string {
   return key;
 }
 
-/** "Chrome on Windows": how this tab shows in the account's device list. */
+const DEVICE_NAME_KEY = 'bitchord:connect-device-name';
+
+/**
+ * How this browser shows in the account's device list: the name given in Settings, else
+ * "Brave on Windows". A browser can't read the computer's own name, so naming it is up to you.
+ */
 export function webDeviceName(): string {
+  const chosen = localStorage.getItem(DEVICE_NAME_KEY)?.trim();
+  return chosen || defaultWebDeviceName();
+}
+
+/** Names this browser in the device list (empty goes back to the default) and tells the other devices. */
+export function setWebDeviceName(name: string): void {
+  const trimmed = name.trim().slice(0, 40);
+  if (trimmed && trimmed !== defaultWebDeviceName()) localStorage.setItem(DEVICE_NAME_KEY, trimmed);
+  else localStorage.removeItem(DEVICE_NAME_KEY);
+  // Signing in again keeps the same place in the party and carries the new name.
+  if (useParty.getState().kind === 'connect') void signInConnect();
+}
+
+export function defaultWebDeviceName(): string {
   const ua = navigator.userAgent;
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const brave = 'brave' in navigator;
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /OPR\//.test(ua)
+      ? 'Opera'
+      : /Firefox\//.test(ua)
+        ? 'Firefox'
+        : brave
+          ? 'Brave'
+          : /Chrome\//.test(ua)
+            ? 'Chrome'
+            : /Safari\//.test(ua)
+              ? 'Safari'
+              : 'Browser';
   const os = /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : '';
   return os ? `${browser} on ${os}` : browser;
 }

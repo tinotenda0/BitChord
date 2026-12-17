@@ -2,7 +2,7 @@ import { X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { MarbleError, signInToMarble, signOutOfMarble, useMarbleAccount } from '@/marble/account';
-import { useParty } from '@/party/listenTogether';
+import { defaultWebDeviceName, setWebDeviceName, useParty, webDeviceName } from '@/party/listenTogether';
 import { settingsUi } from './settingsStyles';
 
 /**
@@ -39,6 +39,35 @@ export function MarbleIntegration() {
         Sign Out
       </button>
     </span>
+  );
+}
+
+/**
+ * Fork: what this browser is called in the device list on the phone and elsewhere. A browser
+ * can't read the computer's own name, so it starts as "Brave on Windows" until it's given one.
+ */
+export function MarbleDeviceName() {
+  const account = useMarbleAccount((s) => s.account);
+  const [name, setName] = useState(webDeviceName);
+  if (!account) return null;
+  const save = () => {
+    setWebDeviceName(name);
+    setName(webDeviceName());
+  };
+  return (
+    <label className={settingsUi.controlRow}>
+      <span className={settingsUi.integrationName}>This computer’s name</span>
+      <input
+        className={settingsUi.input}
+        value={name}
+        maxLength={40}
+        placeholder={defaultWebDeviceName()}
+        aria-label="This computer’s name in your device list"
+        onChange={(e) => setName(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      />
+    </label>
   );
 }
 

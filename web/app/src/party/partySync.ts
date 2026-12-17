@@ -13,6 +13,7 @@ import {
   type PartyState,
 } from './listenTogether';
 import { connectRole, outputOf, type ConnectRole } from './connectRole';
+import { wholeDurationMs } from './duration';
 import type { PartyTrack } from './models';
 
 export { connectRole, outputOf, type ConnectRole } from './connectRole';
@@ -79,8 +80,7 @@ export function toPartyTrack(track: Track, tier: QueueTier, playerDurationMs = 0
     title: track.title,
     artist: track.artists.map((a) => a.name).join(', '),
     thumbnailUrl: track.thumbnail,
-    // The decoder's figure when there is one, else what the row claimed.
-    durationMs: playerDurationMs > 0 ? Math.round(playerDurationMs) : track.durationSec ? track.durationSec * 1000 : null,
+    durationMs: wholeDurationMs(track, playerDurationMs),
     fromAutoplay: tier === 'autoplay',
   };
 }
@@ -733,7 +733,7 @@ export function startPartySync(): () => void {
     const audio = getAudio();
     const head = getPlayhead();
     if (!entry || !audio || !head || head.paused) return null;
-    return { videoId: entry.track.videoId, positionMs: head.sec * 1000, durationMs: Number.isFinite(audio.duration) ? audio.duration * 1000 : 0 };
+    return { videoId: entry.track.videoId, positionMs: head.sec * 1000, durationMs: wholeDurationMs(entry.track, audio.duration * 1000) ?? 0 };
   });
   let key = '';
   const off = useParty.subscribe((state) => {
