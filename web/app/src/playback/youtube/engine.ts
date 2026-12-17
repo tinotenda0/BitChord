@@ -679,9 +679,9 @@ export class YouTubeEngine {
   }
 
   /**
-   * The addon stream stopped mid-track (an expired URL, a CDN refusing): a
-   * picked addon row asks its addon once more for a fresh URL; a YouTube
-   * track carries on from YouTube where it stopped.
+   * The addon stream stopped mid-track (an expired URL, a CDN refusing): asks
+   * the addons once more for a fresh URL at the current position before giving
+   * up (for picked addon rows) or continuing on YouTube (for upgraded tracks).
    */
   private recoverAddon(error: shaka.util.Error) {
     const playing = this.addonPlaying;
@@ -690,28 +690,78 @@ export class YouTubeEngine {
     const resumeAt = this.audio.currentTime;
     const wasPlaying = !this.audio.paused;
     const picked = isAddonKey(playing.key);
-    if (picked && playing.retried) {
+
+    const fallbackToYouTube = () => {
+      refuseUpgrades(playing.key);
+      this.load(playing.key, { startSec: resumeAt, autoplay: wasPlaying, meta: playing.meta, youtubeOnly: true })
+        .then((track) => this.onRecovered(track))
+        .catch((failure: unknown) => {
+          if (failure instanceof SupersededError) return;
+          void this.stop();
+          this.onFatal(playing.key, describe(failure), failure instanceof UnplayableError);
+        });
+    };
+
+    if (playing.retried) {
       this.addonPlaying = null;
-      void this.stop();
-      this.onFatal(playing.key, describe(error), false);
+      if (picked) {
+        void this.stop();
+        this.onFatal(playing.key, describe(error), false);
+      } else {
+        fallbackToYouTube();
+      }
       return;
     }
-    this.addonPlaying = picked ? { ...playing, retried: true } : null;
-    // A substitute that broke isn't offered again this launch (refuseUpgrades).
-    if (!picked) refuseUpgrades(playing.key);
-    const reload: Promise<LoadedTrack> = picked
-      ? streamForKey(playing.key, { fresh: true }).then(async (resolved) => {
-          if (!resolved) throw new UnplayableError('The addon has no stream for this track');
-          const generation = ++this.generation;
-          return this.startAddonStream(await this.ensurePlayer(), playing.key, resolved, playing.meta, resumeAt, wasPlaying, generation);
-        })
-      : this.load(playing.key, { startSec: resumeAt, autoplay: wasPlaying, meta: playing.meta, youtubeOnly: true });
-    reload
-      .then((track) => this.onRecovered(track))
+
+    if (!picked && !playing.meta) {
+      this.addonPlaying = null;
+      fallbackToYouTube();
+      return;
+    }
+
+    this.addonPlaying = { ...playing, retried: true };
+    const generation = ++this.generation;
+    this.loading = true;
+    const retry = async (): Promise<LoadedTrack | null> => {
+      let resolved: ResolvedAddonStream | null;
+      if (picked) {
+        resolved = await streamForKey(playing.key, { fresh: true });
+      } else {
+        clearAddonLookups();
+        resolved = await addonStreamFor(targetOf(playing.meta!));
+      }
+      this.checkCurrent(generation);
+      if (!resolved) return null;
+      return await this.startAddonStream(await this.ensurePlayer(), playing.key, resolved, playing.meta, resumeAt, wasPlaying, generation);
+    };
+
+    void retry()
+      .then((track) => {
+        if (generation === this.generation) this.loading = false;
+        if (generation !== this.generation) return;
+        if (track) {
+          this.onRecovered(track);
+          return;
+        }
+        this.addonPlaying = null;
+        if (picked) {
+          void this.stop();
+          this.onFatal(playing.key, 'The addon has no stream for this track', false);
+          return;
+        }
+        fallbackToYouTube();
+      })
       .catch((failure: unknown) => {
+        if (generation === this.generation) this.loading = false;
         if (failure instanceof SupersededError) return;
-        void this.stop();
-        this.onFatal(playing.key, describe(failure), failure instanceof UnplayableError);
+        this.addonPlaying = null;
+        if (picked) {
+          void this.stop();
+          this.onFatal(playing.key, describe(failure), failure instanceof UnplayableError);
+          return;
+        }
+        trackLog.w(`addon stream retry failed (${describe(failure)}); playing from YouTube`, playing.key);
+        fallbackToYouTube();
       });
   }
 
