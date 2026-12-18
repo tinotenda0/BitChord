@@ -209,6 +209,8 @@ fun SettingsScreen(
     onSources: () -> Unit,
     onListenTogether: () -> Unit,
     onWearOs: () -> Unit,
+    /** Opens [ConnectScreen]: the BitChord desktop app on the same network. */
+    onConnect: () -> Unit = {},
     onSpotifyCanvasAuth: () -> Unit,
     onAppLanguage: () -> Unit,
     onEditSignatureApi: () -> Unit,
@@ -524,6 +526,8 @@ fun SettingsScreen(
                         onClick = onListenTogether,
                     )
                 }
+                // Fork: no "Connect to a PC" row. Upstream's pairing with its desktop app is never
+                // started here; the account's own Connect (devices sheet) covers the web player.
             }
 
             // The row that used to sit at the top of this group was called
