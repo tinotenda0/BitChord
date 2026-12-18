@@ -103,3 +103,48 @@ export function creditSegments(text: string, credits: readonly ArtistRef[]): Cre
   if (plain) out.push({ text: plain, credit: null });
   return out;
 }
+
+/**
+ * Every credited artist the track menu can open, in byline order.
+ *
+ * The phone's `openableArtists()` (ArtistCredits.kt) keeps only credits with a
+ * channel, because there a name alone cannot become a page. Here `artistPageFor`
+ * can still resolve a name-only credit from the track's watch-queue entry or an
+ * exact search answer, so those stay in the list rather than disappearing from
+ * the menu. Blank names are dropped, and two spellings of one artist are folded
+ * by [normalizedArtistName]: the first spelling wins, but a channel found on a
+ * later duplicate is kept, since it is the same identity stated more fully.
+ */
+export function openableArtists(artists: readonly ArtistRef[]): ArtistRef[] {
+  const out = new Map<string, ArtistRef>();
+  for (const artist of artists) {
+    const name = artist.name.trim();
+    if (!name) continue;
+    const key = normalizedArtistName(name) || name;
+    const existing = out.get(key);
+    if (!existing) {
+      out.set(key, { name, id: artist.id });
+    } else if (!existing.id && artist.id) {
+      out.set(key, { ...existing, id: artist.id });
+    }
+  }
+  return [...out.values()];
+}
+
+/** What the "Open artist" row should do for a track's credits. */
+export interface ArtistOpenTarget {
+  /** Every artist it can open, in byline order. */
+  artists: ArtistRef[];
+  /** True when the byline has more than one page and a picker is needed. */
+  pick: boolean;
+}
+
+/**
+ * The "Open artist" decision, as the phone makes it in MainActivity: one credit
+ * has one page, a collaboration has one per name. Null hides the row.
+ */
+export function artistOpenTarget(artists: readonly ArtistRef[]): ArtistOpenTarget | null {
+  const openable = openableArtists(artists);
+  if (!openable.length) return null;
+  return { artists: openable, pick: openable.length > 1 };
+}

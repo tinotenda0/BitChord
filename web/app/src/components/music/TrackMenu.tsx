@@ -67,6 +67,8 @@ import {
 } from '@/playback/sleepTimer';
 import { useTrackLog } from '@/playback/trackLog';
 import { useVersionSwitch, versionsOf } from '@/playback/versionSwitch';
+import { artistOpenTarget } from '@/lib/artistCredits';
+import { ArtistChoices } from './ArtistChoices';
 import { describeStream } from '@/shell/NerdStats';
 import { albumPageFor, artistPageFor } from '@/shell/nowPlayingLinks';
 import { openSongInfo } from '@/shell/SongInfoDialog';
@@ -392,7 +394,7 @@ function TrackMenuItems({
   source?: QueueSource | null;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'main' | 'playlists' | 'sleep-timer'>('main');
+  const [view, setView] = useState<'main' | 'playlists' | 'sleep-timer' | 'artist'>('main');
   const signedIn = useSignedIn();
   const automix = usePlayer((s) => s.automix);
   const sleepEndsAt = useSleepTimer((s) => s.endsAt);
@@ -401,27 +403,7 @@ function TrackMenuItems({
   const navigate = useNavigate();
   const removeFromPlaylist = useRemoveFromPlaylist();
   const removeFromHistory = useRemoveFromHistory();
-
-  if (view === 'playlists') {
-    return <PlaylistChoices videoId={track.videoId} onDone={onClose} onBack={() => setView('main')} />;
-  }
-  if (view === 'sleep-timer') {
-    return <SleepTimerChoices onBack={() => setView('main')} onDone={onClose} />;
-  }
-
-  const { playNext, addToQueue, startRadio } = usePlayer.getState();
-  const nowPlaying = variant === 'now-playing';
-  const isAddonTrack = isAddonKey(track.videoId);
-  const removal = !nowPlaying && signedIn && !isAddonTrack ? (track.removal ?? null) : null;
-  const historyToken =
-    !nowPlaying && signedIn && !isAddonTrack && (track.historyToken ?? null) && (!source || source.type === 'library')
-      ? track.historyToken!
-      : null;
-  const showPlaylistGroup = (signedIn && !isAddonTrack) || !!removal;
-  const artistNames = track.artists.map((a) => a.name).filter(Boolean).join(', ');
-  const showAlbum = !isAddonTrack && Boolean(track.album?.id || track.album?.name || nowPlaying);
-  const showArtist = !isAddonTrack && track.artists.length > 0;
-  const fallbackQuery = [track.title, artistNames].filter(Boolean).join(' ');
+  const artistTarget = artistOpenTarget(track.artists);
 
   /** Opens a page whose address may need a lookup first; the full player closes as the route changes. */
   const go = (resolve: () => Promise<string>) => {
@@ -433,6 +415,37 @@ function TrackMenuItems({
       })
       .catch(() => toast('Couldn’t open that page'));
   };
+
+  if (view === 'playlists') {
+    return <PlaylistChoices videoId={track.videoId} onDone={onClose} onBack={() => setView('main')} />;
+  }
+  if (view === 'sleep-timer') {
+    return <SleepTimerChoices onBack={() => setView('main')} onDone={onClose} />;
+  }
+  if (view === 'artist' && artistTarget?.pick) {
+    return (
+      <ArtistChoices
+        artists={artistTarget.artists}
+        onBack={() => setView('main')}
+        onPick={(artist) => go(() => artistPageFor(track.videoId, artist))}
+      />
+    );
+  }
+
+  const { playNext, addToQueue, startRadio } = usePlayer.getState();
+  const nowPlaying = variant === 'now-playing';
+  const isAddonTrack = isAddonKey(track.videoId);
+  const removal = !nowPlaying && signedIn && !isAddonTrack ? (track.removal ?? null) : null;
+  const historyToken =
+    !nowPlaying && signedIn && !isAddonTrack && (track.historyToken ?? null) && (!source || source.type === 'library')
+      ? track.historyToken!
+      : null;
+  const showPlaylistGroup = (signedIn && !isAddonTrack) || !!removal;
+  const artistNames = artistTarget?.artists.map((a) => a.name).join(', ') ?? '';
+  const showAlbum = !isAddonTrack && Boolean(track.album?.id || track.album?.name || nowPlaying);
+  const showArtist = !isAddonTrack && artistTarget !== null;
+  const fallbackQuery = [track.title, artistNames].filter(Boolean).join(' ');
+
 
   return (
     <>
@@ -527,7 +540,11 @@ function TrackMenuItems({
         <MenuItem
           icon={<ArtistIcon size={17} />}
           description={artistNames || null}
-          onSelect={() => go(() => artistPageFor(track.videoId, track.artists[0]!))}
+          onSelect={() => {
+            if (!artistTarget) return;
+            if (artistTarget.pick) setView('artist');
+            else go(() => artistPageFor(track.videoId, artistTarget.artists[0]!));
+          }}
         >
           Open artist
         </MenuItem>
