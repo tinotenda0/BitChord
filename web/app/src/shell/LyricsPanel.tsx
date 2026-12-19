@@ -65,7 +65,7 @@ const NO_BLUR = ':host([no-blur]) .lyrics-line { filter: none !important; }';
 function getLyricSheet(): CSSStyleSheet {
   if (!sharedLyricSheet) {
     sharedLyricSheet = new CSSStyleSheet();
-    sharedLyricSheet.replaceSync(HIDE_FOOTER + HIDE_HEADER + FAR_LINES + LIGHT_THEME + FULL_SIZE + NO_BLUR);
+    sharedLyricSheet.replaceSync(HIDE_FOOTER + HIDE_HEADER + FAR_LINES + DARK_CONTRAST + LIGHT_THEME + FULL_SIZE + NO_BLUR);
   }
   return sharedLyricSheet;
 }
@@ -105,29 +105,41 @@ function useLyricFont(): boolean {
  */
 const FAR_LINES =
   ':host(:not([data-light])) .lyrics-line:not(.active):not(.pre-active):not(.lyrics-activest):not(.post-active-line):not(.next-active-line)' +
-  ':not(.prev-2):not(.prev-3):not(.next-2):not(.next-3):not(.lyrics-gap) { opacity: 0.46; }';
+  ':not(.prev-2):not(.prev-3):not(.next-2):not(.next-3):not(.lyrics-gap) { opacity: 0.58; }';
 
-/** Crisp light-mode palette (#222225 active, #B8B8BC / --lyrics-inactive inactive) for light panels. */
+/**
+ * Dark-mode contrast: am-lyrics derives its inactive colour from the highlight
+ * colour at 45% transparency and then fades the line again, which leaves
+ * ordinary lyrics around a quarter opaque. Raising the colour keeps the same
+ * hierarchy (active brightest, neighbours fading) while staying readable.
+ */
+const DARK_CONTRAST = `
+  :host(:not([data-light])) {
+    --lyplus-text-secondary: color-mix(in srgb, var(--lyplus-lyrics-palette), transparent 28%);
+  }
+`;
+
+/** Crisp light-mode palette (#222225 active, --lyrics-inactive inactive) for light panels. */
 const LIGHT_THEME = `
   :host([data-light]) {
     --am-lyrics-highlight-color: #222225;
     --lyplus-lyrics-palette: #222225;
     --lyplus-text-primary: #222225;
     --lyplus-text-secondary: #8E8E93;
-    --word-inactive-color: var(--lyrics-inactive, #B8B8BC);
+    --word-inactive-color: var(--lyrics-inactive, #8E8E93);
     --am-lyrics-highlight-surface: rgba(34, 34, 37, 0.06);
   }
   :host([data-light]) .lyrics-line {
     opacity: 1 !important;
-    color: var(--lyrics-inactive, #B8B8BC);
+    color: var(--lyrics-inactive, #8E8E93);
   }
   :host([data-light]) .lyrics-container:not(.is-unsynced) .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap) .lyrics-syllable.no-chars:not(.line-synced),
   :host([data-light]) .lyrics-container:not(.is-unsynced) .lyrics-line:not(.active):not(.pre-active):not(.lyrics-gap) .lyrics-syllable span.char {
-    background-color: var(--lyrics-inactive, #B8B8BC) !important;
+    background-color: var(--lyrics-inactive, #8E8E93) !important;
   }
   :host([data-light]) .lyrics-syllable.line-synced {
     opacity: 1 !important;
-    color: var(--lyrics-inactive, #B8B8BC) !important;
+    color: var(--lyrics-inactive, #8E8E93) !important;
   }
   :host([data-light]) .lyrics-line:is(.active, .pre-active) {
     opacity: 1 !important;
@@ -714,7 +726,7 @@ export function LyricsPanel({
       ? '[--systemPrimary:#ffffffeb] [--systemSecondary:#ffffffa3] [--labelDivider:#ffffff1f]'
       : isDarkTheme
         ? ''
-        : '[--systemPrimary:#222225] [--systemSecondary:#6e6e73] [--labelDivider:#0000001a] [--lyrics-inactive:color-mix(in_srgb,#222225_36%,transparent)]';
+        : '[--systemPrimary:#222225] [--systemSecondary:#6e6e73] [--labelDivider:#0000001a] [--lyrics-inactive:color-mix(in_srgb,#222225_55%,transparent)]';
   const empty = full
     ? 'flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center type-title-3 text-secondary'
     : 'flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-20 text-center type-[400_12px/16px] text-secondary';
