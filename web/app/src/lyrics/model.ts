@@ -120,13 +120,13 @@ export function normalizedSyllables(parts: LyricSyllable[], text: string): Lyric
       startMs: part.startMs,
       endMs: Math.max(part.startMs, part.endMs),
       startChar: part.startChar === 0 ? 0 : snap(part.startChar),
-    }))
-    .filter((part) => part.startChar < length);
-  // One span per distinct boundary, its timing widened over merged parts.
+    }));
+  // One span per distinct boundary, its timing widened over merged parts. A part
+  // that snaps to the word's end belongs to the last span, so its timing joins it.
   const grouped: { startChar: number; startMs: number; endMs: number }[] = [];
   for (const part of usable) {
     const last = grouped.at(-1);
-    if (last && last.startChar === part.startChar) {
+    if (last && (last.startChar === part.startChar || part.startChar >= length)) {
       last.startMs = Math.min(last.startMs, part.startMs);
       last.endMs = Math.max(last.endMs, part.endMs);
     } else {

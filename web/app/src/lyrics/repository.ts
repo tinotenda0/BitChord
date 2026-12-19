@@ -61,13 +61,20 @@ export function forgetLyrics() {
   cache.clear();
 }
 
+/**
+ * Indic scripts (Devanagari to Malayalam). A provider's TTML can split a letter from its
+ * matra across syllable spans; the parsed lines have those snapped back together, so such
+ * lyrics reach am-lyrics as TTML written from them instead of the original document.
+ */
+const INDIC = /[\u0900-\u0dff]/;
+
 function toResult(source: LyricsSourceId, parsed: Parsed): LyricsResult {
   const lines = withBackgroundVocals(parsed.lines);
   return {
     source,
     label: sourceById(source)?.label ?? source,
     lines,
-    ttml: parsed.ttml ?? writeTtml(lines),
+    ttml: parsed.ttml !== null && !INDIC.test(parsed.ttml) ? parsed.ttml : writeTtml(lines),
     wordSynced: lines.some((l) => l.words.length),
     synced: lines.some((l) => l.timeMs > 0 || l.words.length),
   };

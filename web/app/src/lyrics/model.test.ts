@@ -17,6 +17,14 @@ describe('normalizedSyllables', () => {
     expect(normalizedSyllables([part(0, 1), part(1, 2)], 'कि')).toEqual([]);
   });
 
+  it('keeps the timing of a part that snaps to the end of the word', () => {
+    // "aकि": the matra's part snaps to the end and is merged into "कि", not dropped.
+    expect(normalizedSyllables([part(0, 1, 0, 100), part(1, 2, 100, 200), part(2, 3, 200, 400)], 'aकि')).toEqual([
+      { startMs: 0, endMs: 100, startChar: 0, endChar: 1 },
+      { startMs: 100, endMs: 400, startChar: 1, endChar: 3 },
+    ]);
+  });
+
   it('keeps a conjunct together', () => {
     // "क्ष" is क + ् + ष, one grapheme cluster.
     expect(normalizedSyllables([part(0, 2), part(2, 3)], 'क्ष')).toEqual([]);
