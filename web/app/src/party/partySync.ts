@@ -45,6 +45,7 @@ const DRIFT_STRIKES = 2;
 const DRIFT_COOLDOWN_MS = 6_000;
 const PAUSED_TOLERANCE_MS = 400;
 const ALIGN_TOLERANCE_MS = 120;
+const TIMELINE_SHIFT_TOLERANCE_MS = 400;
 const SEEK_REPORT_FLOOR_MS = 1_000;
 const DEFERRED_PLAY_TIMEOUT_MS = 1_800;
 const PUBLISH_DEBOUNCE_MS = 120;
@@ -356,10 +357,13 @@ function reconcile(): void {
   if (!state.code) {
     loadingVideoId = null;
     locallyPaused = false;
+    alignedSeq = -1;
     lastAnchorMs = 0;
     lastPositionMs = 0;
     lastTrackId = null;
     lastIsPlaying = false;
+    driftStrikes = 0;
+    driftCooldownUntil = 0;
     setAwaiting(false);
     return;
   }
@@ -398,33 +402,34 @@ function reconcile(): void {
       startTimer = setTimeout(reconcile, wait);
       return;
     }
-    if (want !== null) partyPlayer.seekTo(want / 1000);
+    if (want !== null) seekPartyTo(want);
     setAwaiting(false);
     clearTimeout(startTimer);
     partyPlayer.play();
-    alignedSeq = target.seq;
+    recordAligned(target, track.videoId);
     return;
   }
   setAwaiting(false);
   if (want === null) return;
-  // Only a settled player can be measured.
-  if (usePlayer.getState().status !== 'playing') {
+  // Only a settled player can be measured (skip while buffering or mid-seek).
+  if (usePlayer.getState().status !== 'playing' || getAudio()?.seeking) {
     driftStrikes = 0;
     return;
   }
 
   const drift = positionMs() - want;
   if (target.seq !== alignedSeq) {
-    // A control is landed on exactly, even by the device that sent it; a queue-only change isn't one.
-    const anchorChanged =
-      lastAnchorMs !== target.anchorMs || lastPositionMs !== target.positionMs || lastTrackId !== track.videoId || lastIsPlaying !== target.isPlaying;
-    alignedSeq = target.seq;
-    lastAnchorMs = target.anchorMs;
-    lastPositionMs = target.positionMs;
-    lastTrackId = track.videoId;
-    lastIsPlaying = target.isPlaying;
-    if (anchorChanged && Math.abs(drift) > ALIGN_TOLERANCE_MS) {
-      partyPlayer.seekTo(want / 1000);
+    // Only snap down to ALIGN_TOLERANCE_MS when the party's timeline itself jumped (a track,
+    // play-state or seek control), not on a re-anchor along the same playback curve: those
+    // snapped every member back a fraction of a second, over and over (BitChord-PC 622abbab).
+    const timelineShifted =
+      lastTrackId !== track.videoId ||
+      lastIsPlaying !== target.isPlaying ||
+      lastAnchorMs === 0 ||
+      Math.abs(target.positionMs - target.anchorMs - (lastPositionMs - lastAnchorMs)) > TIMELINE_SHIFT_TOLERANCE_MS;
+    recordAligned(target, track.videoId);
+    if (timelineShifted && Math.abs(drift) > ALIGN_TOLERANCE_MS) {
+      seekPartyTo(want);
       return;
     }
   }
@@ -436,9 +441,22 @@ function reconcile(): void {
   const now = performance.now();
   if (now < driftCooldownUntil) return;
   if (++driftStrikes < DRIFT_STRIKES) return;
+  seekPartyTo(want);
+}
+
+function recordAligned(target: PartyState['playback'], trackId: string): void {
+  alignedSeq = target.seq;
+  lastAnchorMs = target.anchorMs;
+  lastPositionMs = target.positionMs;
+  lastTrackId = trackId;
+  lastIsPlaying = target.isPlaying;
+}
+
+/** A seek to the party's position; the drift check then leaves it alone to settle. */
+function seekPartyTo(targetMs: number): void {
   driftStrikes = 0;
-  driftCooldownUntil = now + DRIFT_COOLDOWN_MS;
-  partyPlayer.seekTo(want / 1000);
+  driftCooldownUntil = performance.now() + DRIFT_COOLDOWN_MS;
+  partyPlayer.seekTo(targetMs / 1000);
 }
 
 /**
