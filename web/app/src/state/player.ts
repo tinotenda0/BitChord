@@ -530,13 +530,15 @@ useKaraoke.subscribe((state, before) => {
 
 /** Starts or stops the mix loop to match the setting; the first start builds the graph. */
 function syncAutomix() {
-  if (!usePlayer.getState().automix) {
+  // A party never mixes, as on the phone (CrossfadeController.mixingHeld): every
+  // member would start the next track at a moment of their own.
+  if (!usePlayer.getState().automix || inParty()) {
     graph?.dj.stop();
     return;
   }
   void ensureAutomix().then((g) => {
     const { automix, automixBars } = usePlayer.getState();
-    if (!g || !automix) return;
+    if (!g || !automix || inParty()) return;
     void g.ctx.resume();
     g.dj.transitionBars = automixBars;
     g.dj.start();
@@ -715,6 +717,15 @@ export function setPartyHooks(hooks: PartyHooks | null): void {
 const intent = () => partyHooks?.onIntent();
 const remote = () => partyHooks?.remote() ?? null;
 const inParty = () => !!partyHooks?.inParty();
+
+/**
+ * Joining or leaving a party: Crossfade and Automix hold while in one (each
+ * track change is a straight cut) and pick up again after, as on the phone.
+ * The user's settings are left as they are.
+ */
+export function syncPartyMixing(): void {
+  syncAutomix();
+}
 
 // ---- Store ------------------------------------------------------------------------
 
@@ -1350,6 +1361,8 @@ function maybeCrossfade() {
   if (!decks || fade || stopAfterTrack || state.automix || !state.crossfadeSec || state.status !== 'playing') return;
   // Karaoke cuts the front deck only, so tracks change with a straight cut while it is on.
   if (useKaraoke.getState().on) return;
+  // So does a party: the next track starts when the party says, for everyone at once.
+  if (inParty()) return;
   const front = decks[active]!;
   const remaining = front.audio.duration - front.audio.currentTime;
   if (!Number.isFinite(remaining) || remaining > state.crossfadeSec || remaining < 1) return;

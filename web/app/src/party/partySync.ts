@@ -1,7 +1,7 @@
 import type { Track } from '@/data/music/types';
 import type { QueueTier } from '@/playback/queue/timeline';
 import { trackLog } from '@/playback/trackLog';
-import { getAudio, getPlayhead, partyPlayer, remotePlayer, setPartyHooks, usePlayer, type RemoteControl } from '@/state/player';
+import { getAudio, getPlayhead, partyPlayer, remotePlayer, setPartyHooks, syncPartyMixing, usePlayer, type RemoteControl } from '@/state/player';
 import {
   controlsLocked,
   msUntilStart,
@@ -748,6 +748,7 @@ export function startPartySync(): () => void {
       lastPartyCode = jamCode;
       if (!was && jamCode) onEnteredParty();
       else if (was && !jamCode) onLeftParty();
+      syncPartyMixing();
     }
     // Every control this device sent has come back around (or someone moved the party past ours).
     if (state.playback.seq >= awaitPlaybackSeq && state.queue.seq >= awaitQueueSeq) reconcileQuietUntil = 0;
