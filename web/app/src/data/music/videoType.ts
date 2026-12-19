@@ -113,6 +113,36 @@ export function isEpisodeRow(node: PlayableNode): boolean {
   });
 }
 
+/** Whether one of the row's runs links to an artist's channel: the byline of an artist's upload. */
+export function hasArtistLink(node: PlayableNode): boolean {
+  return rowRuns(node).some((run) => {
+    const payload = run.endpoint?.payload as
+      | {
+          browseId?: unknown;
+          browseEndpointContextSupportedConfigs?: {
+            browseEndpointContextMusicConfig?: { pageType?: unknown };
+          };
+        }
+      | undefined;
+    const pageType = payload?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+    if (typeof pageType === 'string') return pageType.includes('ARTIST') || pageType.includes('USER_CHANNEL');
+    return typeof payload?.browseId === 'string' && payload.browseId.startsWith('UC');
+  });
+}
+
+/** Whether a row or card has something to play: a stated type, or a watch endpoint with a video. */
+export function hasWatchTarget(node: PlayableNode): boolean {
+  if (statedMusicVideoTypes(node).length) return true;
+  const videoIdOn = (endpoint: EndpointLike | null | undefined) =>
+    typeof (endpoint?.payload as { videoId?: unknown } | undefined)?.videoId === 'string';
+  return (
+    videoIdOn(node.endpoint) ||
+    videoIdOn(node.on_tap) ||
+    videoIdOn(node.overlay?.content?.endpoint) ||
+    videoIdOn(node.thumbnail_overlay?.content?.endpoint)
+  );
+}
+
 /** The largest thumbnail is wider than tall (a video still) rather than square (cover art). */
 export function isWideThumbnail(thumbnail: unknown): boolean {
   const raw = thumbnail as { contents?: { width?: number; height?: number }[] } | { width?: number; height?: number }[] | null | undefined;
@@ -133,6 +163,12 @@ export interface RowKindInput {
   episode: boolean;
   /** The parser's own row type, when it gave one. */
   rowType?: 'song' | 'video' | null;
+  /**
+   * The parser typed the row a non-music track (a podcast episode), and no run links
+   * it to an artist: it stays an episode even when it never says "Episode" (show
+   * pages, other languages). An artist-billed one is a music upload.
+   */
+  podcastRow?: boolean;
   /** The largest thumbnail is wider than tall. */
   wideArtwork: boolean;
 }
@@ -142,12 +178,14 @@ export interface RowKindInput {
  * YouTube's stated type wins over the art, and a podcast-typed music upload
  * billed to an artist is a video. Art decides only when nothing was stated.
  */
-export function classifyRow({ types, episode, rowType, wideArtwork }: RowKindInput): ClassifiedRow {
-  if (episode) return 'episode';
+export function classifyRow({ types, episode, rowType, podcastRow, wideArtwork }: RowKindInput): ClassifiedRow {
+  if (episode || podcastRow) return 'episode';
   if (rowType === 'video') return 'video';
   const stated = statedVideo(types);
   if (stated !== null) return stated ? 'video' : 'song';
   if (hasPodcastType(types)) return 'video';
+  // The parser's own "song", with nothing stated against it, beats the art's shape.
+  if (rowType === 'song') return 'song';
   return wideArtwork ? 'video' : 'song';
 }
 

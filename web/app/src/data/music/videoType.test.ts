@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyRow,
+  hasArtistLink,
+  hasWatchTarget,
   isEpisodeRow,
   isWideThumbnail,
   musicVideoTypeFromRaw,
@@ -84,6 +86,31 @@ describe('classifyRow', () => {
 
   it('keeps a row the parser called video a video', () => {
     expect(classifyRow({ ...base, rowType: 'video', types: [ATV] })).toBe('video');
+  });
+
+  it('keeps a row the parser called song a song, whatever its art, when nothing is stated', () => {
+    expect(classifyRow({ ...base, rowType: 'song', wideArtwork: true })).toBe('song');
+    expect(classifyRow({ ...base, rowType: 'song', types: [OMV], wideArtwork: false })).toBe('video');
+  });
+
+  it('keeps a non-music-track row with no artist link an episode, even without the word Episode', () => {
+    expect(classifyRow({ ...base, types: [PODCAST], podcastRow: true, wideArtwork: true })).toBe('episode');
+  });
+});
+
+describe('hasArtistLink', () => {
+  it('finds an artist byline and ignores a show link', () => {
+    expect(hasArtistLink({ flex_columns: [{ title: { runs: [{ text: 'A', endpoint: { payload: { browseId: 'UC_ARTIST' } } }] } }] })).toBe(true);
+    expect(hasArtistLink({ flex_columns: [{ title: { runs: [showRun] } }] })).toBe(false);
+    expect(hasArtistLink({ subtitle: { runs: [{ text: 'May 31 • 45 min' }] } })).toBe(false);
+  });
+});
+
+describe('hasWatchTarget', () => {
+  it('is true for a stated type or a videoId, false for a browse-only card', () => {
+    expect(hasWatchTarget({ overlay: { content: { endpoint: watch(OMV) } } })).toBe(true);
+    expect(hasWatchTarget({ endpoint: { payload: { videoId: 'abc' } } })).toBe(true);
+    expect(hasWatchTarget({ endpoint: { payload: { browseId: 'FEmusic_moods_and_genres_category' } } })).toBe(false);
   });
 });
 

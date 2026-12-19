@@ -347,7 +347,10 @@ export async function createPlaylist(title: string, videoIds: string[], descript
  * seeded on a video id is all videos; one seeded on a song is mostly songs.)
  */
 function isMusicVideo(item: YTNodes.PlaylistPanelVideo): boolean {
-  return statedVideo(statedMusicVideoTypes(item)) ?? !item.album;
+  const types = statedMusicVideoTypes(item);
+  // OMV/UGC/ATV say outright; any other stated type (PODCAST_EPISODE, OFFICIAL_SOURCE_MUSIC,
+  // ones still to come) is not the catalogue song, so it counts as a video, as it always did.
+  return statedVideo(types) ?? (types.length ? true : !item.album);
 }
 
 /** A station, and which cut it was seeded on: a music video's station is built from music videos. */
