@@ -146,7 +146,15 @@ export function scheduleTransition(req: TransitionRequest): TransitionPlan {
   const fullEnergyPhrase = phraseAtOrAfter(toGrid, Math.max(introEnd, toGrid.downbeatSec));
   let mixInTrackTime = fullEnergyPhrase - durationSec * rate;
   if (mixInTrackTime < toGrid.downbeatSec) mixInTrackTime = toGrid.downbeatSec;
-  mixInTrackTime = clampMixIn(mixInTrackTime, toAnalysis, durationSec * rate, to.durationSec);
+  const clampedMixIn = clampMixIn(mixInTrackTime, toAnalysis, durationSec * rate, to.durationSec);
+  if (clampedMixIn < mixInTrackTime) {
+    // Pulled earlier for a short track: step back by whole phrases (or bars) so the incoming
+    // beats keep the phase this blend was planned on, rather than landing off the beat.
+    const over = mixInTrackTime - clampedMixIn;
+    const byPhrase = mixInTrackTime - Math.ceil(over / toGrid.phraseSec) * toGrid.phraseSec;
+    const byBar = mixInTrackTime - Math.ceil(over / toGrid.barSec) * toGrid.barSec;
+    mixInTrackTime = byPhrase >= 0 ? byPhrase : byBar >= 0 ? byBar : clampedMixIn;
+  }
 
   // --- schedule transport ---
   to.playAt({ ctxTime: t0, trackTime: mixInTrackTime, rate });
