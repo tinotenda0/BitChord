@@ -29,6 +29,7 @@ import type {
   Suggestions,
   Track,
 } from './types';
+import { statedMusicVideoTypes, statedVideo } from './videoType';
 
 // The browse pages' requests, through YouTube.js's music namespace (prompt
 // §5.1). Each returns a view model; continuations are passed back as opaque
@@ -346,9 +347,7 @@ export async function createPlaylist(title: string, videoIds: string[], descript
  * seeded on a video id is all videos; one seeded on a song is mostly songs.)
  */
 function isMusicVideo(item: YTNodes.PlaylistPanelVideo): boolean {
-  const type = (item.endpoint?.payload as { watchEndpointMusicSupportedConfigs?: { watchEndpointMusicConfig?: { musicVideoType?: string } } } | undefined)
-    ?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
-  return type !== undefined ? type !== 'MUSIC_VIDEO_TYPE_ATV' : !item.album;
+  return statedVideo(statedMusicVideoTypes(item)) ?? !item.album;
 }
 
 /** A station, and which cut it was seeded on: a music video's station is built from music videos. */
@@ -396,6 +395,7 @@ function panelCandidate(raw: Raw, wantVideo = false): Candidate | null {
   const item = panelVideos.find((c) => isMusicVideo(c) === wantVideo) ?? panelVideos[0];
   if (!item?.video_id) return null;
   const thumbs = [...(item.thumbnail ?? [])].sort((a, b) => b.width - a.width);
+  const video = isMusicVideo(item);
   return {
     track: {
       videoId: item.video_id,
@@ -407,8 +407,9 @@ function panelCandidate(raw: Raw, wantVideo = false): Candidate | null {
       thumbnail: thumbs[0]?.url ?? null,
       index: null,
       plays: null,
+      video,
     },
-    isVideo: isMusicVideo(item),
+    isVideo: video,
   };
 }
 

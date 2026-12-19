@@ -3,6 +3,7 @@ import { fetchWatchNext, searchSongs, searchVideos } from '@/data/music/api';
 import type { Track } from '@/data/music/types';
 import { queries, ranked } from '@/data/match/trackMatcher';
 import { ytAuthSnapshot } from '@/extension/useYtAuth';
+import { MUSIC_VIDEO_TYPE_ATV as ATV, musicVideoTypeFromRaw } from '@/data/music/videoType';
 import { trackLog } from './trackLog';
 
 /**
@@ -60,7 +61,6 @@ export class VersionTimeMap {
 // ── Reading the watch queue ──────────────────────────────────────────────────────────────
 
 type Raw = Record<string, unknown>;
-const ATV = 'MUSIC_VIDEO_TYPE_ATV';
 
 function collect(root: unknown, key: string, out: Raw[] = []): Raw[] {
   if (Array.isArray(root)) root.forEach((v) => collect(v, key, out));
@@ -79,8 +79,7 @@ const runs = (v: unknown): string =>
 
 /** The row's music-video type: ATV for the song, OMV or UGC for a video; null when YouTube left it out. */
 function videoType(row: Raw): string | null {
-  const config = obj(obj(obj(obj(row.navigationEndpoint)?.watchEndpoint)?.watchEndpointMusicSupportedConfigs)?.watchEndpointMusicConfig);
-  return typeof config?.musicVideoType === 'string' ? config.musicVideoType : null;
+  return musicVideoTypeFromRaw(row.navigationEndpoint);
 }
 
 function secondsOf(text: string): number | null {

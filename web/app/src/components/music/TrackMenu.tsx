@@ -300,7 +300,7 @@ function NowPlayingItems({ track, onClose }: { track: Track; onClose: () => void
   const missing = useVersionSwitch((s) => s.missing.includes(track.videoId));
   if (!current || !ownSong) return null;
 
-  const isVideo = versions.data?.isVideo ?? !track.album;
+  const isVideo = versions.data?.isVideo ?? track.video ?? !track.album;
   const onAddon = stream?.mode === 'addon';
   const copyRow = config.desktop && (addonsOn || onAddon);
   const versionRow = !inParty;
