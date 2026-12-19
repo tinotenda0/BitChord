@@ -1,13 +1,17 @@
 import { ChevronLeft } from 'lucide-react';
 import { MenuHeader, MenuItem, MenuSeparator } from '@/components/Menu';
 import { ArtistIcon } from '@/components/icons/MenuIcons';
-import { useArtist } from '@/data/music/queries';
+import { useCachedArtist } from '@/data/music/queries';
 import type { ArtistRef } from '@/data/music/types';
 import { Artwork } from './Artwork';
 
-/** The artist's own page picture, or the artist glyph until (or without) one. */
+/**
+ * The artist's page picture when that page is already cached, else the glyph. Opening
+ * the picker never fetches: a full artist page per collaborator for a 20px avatar costs
+ * too much on a slow connection.
+ */
 function ArtistPortrait({ id }: { id: string }) {
-  const artist = useArtist(id);
+  const artist = useCachedArtist(id);
   const src = artist.data?.heroImage ?? null;
   if (!src) return <ArtistIcon size={17} />;
   return <Artwork src={src} displayWidth={20} radius={9_999} className="size-5" eager />;

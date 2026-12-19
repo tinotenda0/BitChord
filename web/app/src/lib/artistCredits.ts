@@ -114,21 +114,21 @@ export function creditSegments(text: string, credits: readonly ArtistRef[]): Cre
  * the menu. Blank names are dropped, and two spellings of one artist are folded
  * by [normalizedArtistName]: the first spelling wins, but a channel found on a
  * later duplicate is kept, since it is the same identity stated more fully.
+ * Two credits of one name on different channels are different artists, and both stay.
  */
 export function openableArtists(artists: readonly ArtistRef[]): ArtistRef[] {
-  const out = new Map<string, ArtistRef>();
+  const out: ArtistRef[] = [];
   for (const artist of artists) {
     const name = artist.name.trim();
     if (!name) continue;
     const key = normalizedArtistName(name) || name;
-    const existing = out.get(key);
-    if (!existing) {
-      out.set(key, { name, id: artist.id });
-    } else if (!existing.id && artist.id) {
-      out.set(key, { ...existing, id: artist.id });
-    }
+    const same = out.findIndex(
+      (seen) => (normalizedArtistName(seen.name) || seen.name) === key && (!seen.id || !artist.id || seen.id === artist.id),
+    );
+    if (same < 0) out.push({ name, id: artist.id });
+    else if (!out[same]!.id && artist.id) out[same] = { ...out[same]!, id: artist.id };
   }
-  return [...out.values()];
+  return out;
 }
 
 /** What the "Open artist" row should do for a track's credits. */

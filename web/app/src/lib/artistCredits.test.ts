@@ -121,6 +121,13 @@ describe('openableArtists', () => {
     expect(artists).toEqual([{ name: 'Beyonce', id: 'UC_BEYONCE' }]);
   });
 
+  it('keeps two artists of one name on different channels apart', () => {
+    expect(openableArtists([{ name: 'Low', id: 'UC_1' }, { name: 'low', id: 'UC_2' }])).toEqual([
+      { name: 'Low', id: 'UC_1' },
+      { name: 'low', id: 'UC_2' },
+    ]);
+  });
+
   it('keeps a name-only credit, which artistPageFor can still resolve', () => {
     expect(openableArtists([{ name: 'A', id: 'UC_A' }, { name: 'B', id: null }])).toEqual([
       { name: 'A', id: 'UC_A' },
@@ -154,6 +161,12 @@ describe('artistOpenTarget', () => {
   it('hides the row when no credit names an artist', () => {
     expect(artistOpenTarget([{ name: ' ', id: null }])).toBeNull();
     expect(artistOpenTarget([])).toBeNull();
+  });
+
+  it('offers a picker for a single unlinked byline once it is split into credits', () => {
+    const target = artistOpenTarget(artistCredits('', [{ name: 'Artist A & Artist B', id: null }]));
+    expect(target?.pick).toBe(true);
+    expect(target?.artists.map((a) => a.name)).toEqual(['Artist A', 'Artist B']);
   });
 
   it('counts a name-only credit as a second artist rather than dropping it', () => {

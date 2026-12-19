@@ -9,7 +9,7 @@ import type { ArtistRef } from '@/data/music/types';
 const portraits = vi.hoisted(() => ({ byId: {} as Record<string, string | null>, asked: [] as string[] }));
 
 vi.mock('@/data/music/queries', () => ({
-  useArtist: (id: string) => {
+  useCachedArtist: (id: string) => {
     portraits.asked.push(id);
     const image = portraits.byId[id];
     return { data: image === undefined ? undefined : { heroImage: image } };

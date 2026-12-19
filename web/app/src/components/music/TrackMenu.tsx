@@ -67,7 +67,7 @@ import {
 } from '@/playback/sleepTimer';
 import { useTrackLog } from '@/playback/trackLog';
 import { useVersionSwitch, versionsOf } from '@/playback/versionSwitch';
-import { artistOpenTarget } from '@/lib/artistCredits';
+import { artistCredits, artistOpenTarget } from '@/lib/artistCredits';
 import { ArtistChoices } from './ArtistChoices';
 import { describeStream } from '@/shell/NerdStats';
 import { albumPageFor, artistPageFor } from '@/shell/nowPlayingLinks';
@@ -403,7 +403,8 @@ function TrackMenuItems({
   const navigate = useNavigate();
   const removeFromPlaylist = useRemoveFromPlaylist();
   const removeFromHistory = useRemoveFromHistory();
-  const artistTarget = artistOpenTarget(track.artists);
+  // The same credits the LCD links: a single unlinked byline ("A & B") is split into its names.
+  const artistTarget = artistOpenTarget(artistCredits('', track.artists));
 
   /** Opens a page whose address may need a lookup first; the full player closes as the route changes. */
   const go = (resolve: () => Promise<string>) => {
