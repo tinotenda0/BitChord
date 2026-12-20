@@ -646,11 +646,21 @@ function convertMusicOnly(at: number): Promise<void> {
       const now = current.queue[at];
       // The queue may have moved while the lookup ran; only replace the same row.
       if (!now || now.entryId !== entry.entryId || now.track.videoId !== videoId) return;
+      // The cut is what streams, the row is what the listener picked: keep the
+      // row's title, artists, album and artwork on screen and take the id (and
+      // whatever the row lacks) from the catalogue song. Spreading the cut in
+      // whole renamed the song under them seconds after they chose it.
       const track: Track = {
-        ...cut,
-        index: now.track.index,
-        plays: now.track.plays,
-        thumbnail: cut.thumbnail ?? now.track.thumbnail,
+        ...now.track,
+        videoId: cut.videoId,
+        title: now.track.title || cut.title,
+        artists: now.track.artists.length ? now.track.artists : cut.artists,
+        album: now.track.album ?? cut.album,
+        durationSec: now.track.durationSec ?? cut.durationSec,
+        explicit: now.track.explicit || cut.explicit,
+        thumbnail: now.track.thumbnail ?? cut.thumbnail,
+        // The cut is audio: no video surface for it, whatever the row was.
+        video: cut.video,
       };
       const aliases = [...new Set([...(now.aliasVideoIds ?? []), videoId])];
       usePlayer.setState({ queue: current.queue.map((e, i) => (i === at ? { ...now, track, aliasVideoIds: aliases } : e)) });
