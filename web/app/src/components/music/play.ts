@@ -1,6 +1,40 @@
+import { drainPlaylist, playlistCachedTracks } from '@/data/music/queries';
 import type { ArtistRef, MusicItem, Track } from '@/data/music/types';
 import type { QueueSource } from '@/playback/queue/timeline';
 import { usePlayer } from '@/state/player';
+
+let playlistFillToken = 0;
+
+function isQueueHoldingSource(source: QueueSource): boolean {
+  const { queue, index } = usePlayer.getState();
+  if (index < 0) return false;
+  return queue.slice(index).some((e) => e.tier === 'context' && e.source?.type === source.type && e.source?.id === source.id);
+}
+
+/**
+ * A long playlist played before all its pages loaded: the rest is fetched and added to
+ * the queue as it comes, instead of the queue ending after the first page (BitChord-PC ed2a212b).
+ */
+function keepPlaylistQueueFilled(context: ListContext, tracks: Track[], ordered: boolean): void {
+  const { source } = context;
+  if (source.type !== 'playlist' || !source.id || source.id.startsWith('spotify:')) return;
+  const cached = playlistCachedTracks(source.id);
+  // A filtered subset: tracks nobody asked for stay out.
+  if (!cached.length || tracks.length < cached.length) return;
+  // A reordered list: the later pages would land after it in the playlist's own order.
+  if (ordered && cached.some((t, i) => tracks[i]?.videoId !== t.videoId)) return;
+  const token = ++playlistFillToken;
+  let fedCount = cached.length;
+  void drainPlaylist(source.id, {
+    shouldContinue: () => token === playlistFillToken && isQueueHoldingSource(source),
+    onUpdate: (allTracks) => {
+      if (token !== playlistFillToken || allTracks.length <= fedCount) return;
+      const fresh = allTracks.slice(fedCount);
+      fedCount = allTracks.length;
+      usePlayer.getState().appendContextTracks(prepared(fresh, context), source);
+    },
+  });
+}
 
 /** A shelf or search item as a queue track. */
 export function toTrack(item: Track | MusicItem, fallbackArtwork?: string | null): Track {
@@ -42,12 +76,17 @@ function prepared(tracks: Track[], { fallbackArtwork, fallbackArtists }: ListCon
 /** An album, playlist or list of songs, from [startIndex]: the list becomes the queue's context. */
 export function playList(tracks: Track[], startIndex: number, context: ListContext) {
   usePlayer.getState().playTracks(prepared(tracks, context), startIndex, context.source);
+  keepPlaylistQueueFilled(context, tracks, true);
 }
 
-/** The header's Shuffle: shuffle on, and the list from a random track. */
+/** The header's Shuffle: shuffle on, and the list from a random track, not the one already playing. */
 export function shuffleList(tracks: Track[], context: ListContext) {
   if (!tracks.length) return;
   const player = usePlayer.getState();
   if (!player.shuffle) player.toggleShuffle();
-  player.playTracks(prepared(tracks, context), Math.floor(Math.random() * tracks.length), context.source);
+  const playingId = player.nowPlaying?.videoId ?? null;
+  const others = tracks.length > 1 && playingId ? tracks.flatMap((t, i) => (t.videoId !== playingId ? [i] : [])) : [];
+  const startIndex = others.length ? others[Math.floor(Math.random() * others.length)]! : Math.floor(Math.random() * tracks.length);
+  player.playTracks(prepared(tracks, context), startIndex, context.source);
+  keepPlaylistQueueFilled(context, tracks, false);
 }

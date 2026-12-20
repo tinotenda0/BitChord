@@ -88,6 +88,81 @@ export const playlistQuery = (id: string) =>
     staleTime: STALE,
   });
 
+/** The tracks of playlist [id] loaded so far. */
+export function playlistCachedTracks(id: string): Track[] {
+  const data = queryClient.getQueryData<InfiniteData<PlaylistChunk, PlaylistPageParam>>(playlistQuery(id).queryKey);
+  return data ? data.pages.flatMap((page) => page.tracks) : [];
+}
+
+const playlistDrains = new Map<string, Promise<void>>();
+const playlistKeepAlives = new Map<string, Set<() => boolean>>();
+const playlistUpdateListeners = new Map<string, Set<(tracks: Track[]) => void>>();
+
+/**
+ * Loads the rest of playlist [id]'s pages into the query cache while at least one
+ * caller's [shouldContinue] stays true. Callers share one loop; [onUpdate] hears
+ * each page (BitChord-PC ed2a212b).
+ */
+export async function drainPlaylist(
+  id: string,
+  { shouldContinue, onUpdate }: { shouldContinue?: () => boolean; onUpdate?: (tracks: Track[]) => void } = {},
+): Promise<void> {
+  if (!id) return;
+  const keep = shouldContinue ?? (() => true);
+  let keepers = playlistKeepAlives.get(id);
+  if (!keepers) {
+    keepers = new Set();
+    playlistKeepAlives.set(id, keepers);
+  }
+  keepers.add(keep);
+  let listeners = playlistUpdateListeners.get(id);
+  if (!listeners) {
+    listeners = new Set();
+    playlistUpdateListeners.set(id, listeners);
+  }
+  if (onUpdate) listeners.add(onUpdate);
+
+  let run = playlistDrains.get(id);
+  if (!run) {
+    const wanted = keepers;
+    run = (async () => {
+      const key = playlistQuery(id).queryKey;
+      try {
+        while ([...wanted].some((fn) => fn())) {
+          const last = queryClient.getQueryData<InfiniteData<PlaylistChunk, PlaylistPageParam>>(key)?.pages.at(-1);
+          if (!last?.next) break;
+          const nextPage = await last.next();
+          if (![...wanted].some((fn) => fn())) break;
+          queryClient.setQueryData<InfiniteData<PlaylistChunk, PlaylistPageParam>>(key, (old) => {
+            if (!old || old.pages.at(-1)?.next !== last.next) return old;
+            return {
+              pages: [...old.pages, { header: null, tracks: nextPage.data, next: nextPage.next }],
+              pageParams: [...old.pageParams, last.next],
+            };
+          });
+          const latest = playlistCachedTracks(id);
+          for (const listener of [...(playlistUpdateListeners.get(id) ?? [])]) listener(latest);
+        }
+      } catch {
+        // A failed page: the next play or visit picks it up again.
+      } finally {
+        playlistDrains.delete(id);
+      }
+    })();
+    playlistDrains.set(id, run);
+  }
+  try {
+    await run;
+  } finally {
+    keepers.delete(keep);
+    if (keepers.size === 0) playlistKeepAlives.delete(id);
+    if (onUpdate) {
+      listeners.delete(onUpdate);
+      if (listeners.size === 0) playlistUpdateListeners.delete(id);
+    }
+  }
+}
+
 /** True once the extension has answered; queries wait on it. */
 export function useYouTubeReady(): { ready: boolean; missing: boolean } {
   const extension = useExtension();
