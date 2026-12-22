@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "BitChord",
+  "short_name": "BitChord",
+  "description": "BitChord on your computer: your music, your queue, Connect and jams.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "launch_handler": { "client_mode": "focus-existing" },
+  "background_color": "#1f1f1f",
+  "theme_color": "#1f1f1f",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -19,6 +19,12 @@ window.addEventListener('vite:preloadError', (event) => {
   window.location.reload();
 });
 
+// Fork: the service worker makes the site installable as an app (public/sw.js caches nothing).
+// Production over https only: not the dev server, not the desktop shell.
+if (import.meta.env.PROD && location.protocol === 'https:' && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => void navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+
 const router = createBrowserRouter(routes);
 
 createRoot(document.getElementById('root')!).render(

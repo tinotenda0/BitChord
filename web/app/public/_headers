@@ -1,0 +1,6 @@
+# Fork: the PWA's service worker and manifest are re-checked on every visit.
+/sw.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: no-cache
