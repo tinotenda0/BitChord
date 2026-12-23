@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
@@ -24,12 +25,27 @@ function requirePartyServer(mode: string): void {
   }
 }
 
+// Fork: the build shown at the foot of Settings (the web app's version): the commit
+// Pages built, or the checkout's, and the day it was built.
+function buildLabel(): string {
+  let sha = process.env.CF_PAGES_COMMIT_SHA ?? '';
+  if (!sha) {
+    try {
+      sha = execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    } catch {
+      sha = 'dev';
+    }
+  }
+  return `${new Date().toISOString().slice(0, 10)} · ${sha.slice(0, 8)}`;
+}
+
 export default defineConfig(({ command, mode }) => {
   if (command === 'build') requirePartyServer(mode);
   return {
     plugins: [react(), tailwindcss()],
     define: {
       DEV_EXTENSION_ID: JSON.stringify(devExtensionId()),
+      WEB_BUILD: JSON.stringify(buildLabel()),
     },
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

@@ -125,6 +125,8 @@ export default function SettingsPage() {
             )}
           </Card>
         )}
+        {/* Fork: which build this is, so a bug report can say. */}
+        {!q && <p className="mt-6 mb-2 text-center type-caption-1 text-secondary">BitChord for the web · {WEB_BUILD}</p>}
       </div>
     </div>
   );

@@ -16,3 +16,5 @@ interface ImportMeta {
 
 /** Injected by vite.config.ts from web/extension/dev-key/extension-id.txt. */
 declare const DEV_EXTENSION_ID: string;
+/** Fork: this build's day and commit, shown at the foot of Settings. */
+declare const WEB_BUILD: string;
