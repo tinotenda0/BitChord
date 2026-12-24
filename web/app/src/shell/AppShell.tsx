@@ -5,7 +5,7 @@ import { startPartySync } from '@/party/partySync';
 import { useDiscordPresence } from '@/playback/discordPresence';
 import { startHistoryReporting } from '@/playback/historyReporting';
 import { startLivePresence } from '@/playback/livePresence';
-import { Outlet } from 'react-router';
+import { Outlet, useNavigate } from 'react-router';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { config } from '@/config';
 import { useExtension } from '@/extension/useExtension';
@@ -25,6 +25,7 @@ import { SongInfoDialog } from './SongInfoDialog';
 import { Toaster } from '@/components/Toaster';
 import { FullScreenPlayer } from './fullScreenLoader';
 import { useRouteMemoryAndScroll } from './navigationMemory';
+import { SoftwareUpdateHost } from './UpdateDialog';
 
 const mobile = isMobileBrowser();
 
@@ -65,7 +66,8 @@ export function AppShell() {
   // Desktop app: mirror settings into the user's Music folder config file.
   useEffect(() => startConfigSync(), []);
   // Desktop app: persist & restore last played track + timestamp (local or YouTube account).
-  useDesktopPlaybackSync();
+  const navigate = useNavigate();
+  useDesktopPlaybackSync(navigate);
   const extension = useExtension();
   const bannerDismissed = useUi((s) => s.installBannerDismissed);
   const dismissBanner = useUi((s) => s.dismissInstallBanner);
@@ -180,6 +182,7 @@ export function AppShell() {
       <AudioPipelineDialog />
       <SongInfoDialog />
       <Toaster />
+      {config.desktop && <SoftwareUpdateHost />}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { desktop } from '@/desktop';
 import { PageHeader } from '@/components/PageHeader';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { useParty } from '@/party/useParty';
+import { useSoftwareUpdate } from '@/shell/softwareUpdate';
 import { settingsUi } from './settingsStyles';
 
 export function Glyph({ Icon, color, ink }: { Icon: ComponentType<{ size?: number }>; color: string; ink?: string }) {
@@ -47,7 +48,11 @@ function AddonsLinkRow() {
 const DESKTOP_DETAIL = desktop?.platform === 'darwin' ? 'Menu bar' : 'System tray';
 
 /** Main settings page, mirroring the Android SettingsSheet layout. */
+const DESKTOP_OS = desktop?.platform === 'darwin' ? 'Mac' : desktop?.platform === 'linux' ? 'Linux' : 'Windows';
+
 export default function SettingsPage() {
+  // The desktop app's own version (from the main process); null on the web.
+  const appVersion = useSoftwareUpdate()?.currentVersion ?? null;
   const party = useParty();
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -126,7 +131,7 @@ export default function SettingsPage() {
           </Card>
         )}
         {/* Fork: which build this is, so a bug report can say. */}
-        {!q && <p className="mt-6 mb-2 text-center type-caption-1 text-secondary">BitChord for the web · {WEB_BUILD}</p>}
+        {!q && <p className="mt-6 mb-2 text-center type-caption-1 text-secondary">{appVersion ? `BitChord for ${DESKTOP_OS} ${appVersion}` : 'BitChord for the web'} · {WEB_BUILD}</p>}
       </div>
     </div>
   );

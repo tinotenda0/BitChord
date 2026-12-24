@@ -4,7 +4,7 @@ import { OWN_REQUEST_HEADER, updateRules } from './dnr';
 import { FileStorage } from './storage';
 
 /**
- * The `browser` global the extension's lib code (web/extension/lib) is
+ * The `browser` global the extension's lib code (extension/lib) is
  * written against, backed by Electron. Only what those modules call is here.
  * It is imported before them (main.ts), so the global exists when they load.
  *

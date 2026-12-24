@@ -1,10 +1,10 @@
 // Renders the desktop app's icon (build/icon.png, which electron-builder turns
 // into .ico, .icns and the Linux sizes) and its tray icon (build/tray.png at
 // 16 px, with @2x and @3x for high-density screens) from the site's app icon
-// (web/app/public/favicon.svg). The PNG is committed; run this again only
+// (app/public/favicon.svg). The PNG is committed; run this again only
 // when the logo changes:
 //
-//   corepack pnpm --dir web/desktop icon
+//   corepack pnpm --dir desktop icon
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { Resvg } from '@resvg/resvg-js';

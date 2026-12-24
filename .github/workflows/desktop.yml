@@ -9,6 +9,10 @@ name: Desktop
 # - Run workflow (workflow_dispatch): the same, on any branch.
 # - A published GitHub release: the same, versioned from its tag (v1.10 →
 #   1.10.0), and the installers are attached to that release.
+#
+# Fork: desktop releases are tagged desktop-v1.11.1 (the app's update check
+# reads this repository's latest release, updateRelease.ts), and the site
+# talks to marble's jam server (web/app/.env.production).
 on:
   push:
     branches: [main]
@@ -71,20 +75,15 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # A release ships Listen Together and addon auth, so it needs the real
-      # addresses: the repository secrets VITE_PARTY_SERVER_URL and
-      # BITCHORD_ADDON_AUTH_URL, the values web/app/.env.local holds locally.
-      # Other builds fall back to a placeholder, as the Web workflow does.
+      # Fork: the jam server comes from web/app/.env.production. Addon auth is
+      # upstream's service, whose address we don't have: addons that ask for
+      # BitChord auth won't work, the others do.
       - name: Check the release settings
         if: github.event_name == 'release'
         env:
-          PARTY: ${{ secrets.VITE_PARTY_SERVER_URL || vars.VITE_PARTY_SERVER_URL }}
           AUTH: ${{ secrets.BITCHORD_ADDON_AUTH_URL }}
         run: |
-          missing=0
-          if [ -z "$PARTY" ]; then echo "::error::Set the repository secret VITE_PARTY_SERVER_URL before releasing the desktop app."; missing=1; fi
-          if [ -z "$AUTH" ]; then echo "::error::Set the repository secret BITCHORD_ADDON_AUTH_URL before releasing the desktop app."; missing=1; fi
-          exit $missing
+          if [ -z "$AUTH" ]; then echo "::warning::No BITCHORD_ADDON_AUTH_URL: addons that ask for BitChord auth won't work in this release."; fi
 
       - name: Version from the release tag
         if: github.event_name == 'release'
@@ -92,7 +91,8 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          version="${TAG#v}"
+          version="${TAG#desktop-}"
+          version="${version#v}"
           case "$version" in
             *.*.*) ;;
             *.*) version="$version.0" ;;
@@ -107,7 +107,9 @@ jobs:
       - name: Build the site and the app
         run: pnpm --filter @bitchord/desktop build:app
         env:
-          VITE_PARTY_SERVER_URL: ${{ secrets.VITE_PARTY_SERVER_URL || vars.VITE_PARTY_SERVER_URL || 'https://party.example.com' }}
+          # Fork: marble's jam server (also in web/app/.env.production); an env
+          # value would win over that file, so this must be the real one.
+          VITE_PARTY_SERVER_URL: https://jam.tinotenda.co
           BITCHORD_ADDON_AUTH_URL: ${{ secrets.BITCHORD_ADDON_AUTH_URL }}
 
       # Unsigned for now: no code-signing certificates are configured.

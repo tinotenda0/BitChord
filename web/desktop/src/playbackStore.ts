@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { appRoot } from './appPaths';
+import { readConfigJson, writeConfigJson } from './appPaths';
+
+const PLAYBACK_FILE = 'playback.json';
 
 export interface SavedPlaybackTrack {
   videoId: string;
@@ -24,11 +24,17 @@ export interface SavedPlayback {
   /** Signed-in channel id (e.g. "0:own"), 'anonymous', or null. */
   accountId: string | null;
   track: SavedPlaybackTrack;
+  /** Equivalent video ids for the same song (e.g. original MV id when music-only resolved to audio). */
+  aliasVideoIds?: string[];
+  /** Video ids played locally earlier in the session in case YouTube history catches up late. */
+  recentVideoIds?: string[];
   /** Playback position in seconds before close. */
   positionSec: number;
   /** Track duration in seconds, if known. */
   durationSec: number;
   source: SavedPlaybackSource | null;
+  /** Most recent track observed at the top of YouTube history when this snapshot was saved. */
+  lastYtVideoId?: string | null;
   savedAt: number;
 }
 
@@ -37,9 +43,6 @@ let loaded = false;
 let dirty = false;
 let writing: ReturnType<typeof setTimeout> | undefined;
 
-function playbackFile(): string {
-  return join(appRoot(), 'config', 'playback.json');
-}
 
 function normalize(raw: unknown): SavedPlayback | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -48,6 +51,12 @@ function normalize(raw: unknown): SavedPlayback | null {
   if (!t || typeof t !== 'object' || typeof t.videoId !== 'string' || !t.videoId) return null;
   const pos = Number(obj.positionSec);
   const dur = Number(obj.durationSec);
+  const aliasVideoIds = Array.isArray(obj.aliasVideoIds)
+    ? obj.aliasVideoIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+  const recentVideoIds = Array.isArray(obj.recentVideoIds)
+    ? obj.recentVideoIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
   return {
     accountId: typeof obj.accountId === 'string' ? obj.accountId : null,
     track: {
@@ -68,6 +77,8 @@ function normalize(raw: unknown): SavedPlayback | null {
       index: typeof t.index === 'number' && Number.isFinite(t.index) ? t.index : null,
       plays: typeof t.plays === 'string' ? t.plays : null,
     },
+    ...(aliasVideoIds.length > 0 && { aliasVideoIds }),
+    ...(recentVideoIds.length > 0 && { recentVideoIds }),
     positionSec: Number.isFinite(pos) && pos >= 0 ? pos : 0,
     durationSec: Number.isFinite(dur) && dur >= 0 ? dur : 0,
     source:
@@ -78,6 +89,7 @@ function normalize(raw: unknown): SavedPlayback | null {
             ...(typeof obj.source.id === 'string' && { id: obj.source.id }),
           }
         : null,
+    lastYtVideoId: typeof obj.lastYtVideoId === 'string' && obj.lastYtVideoId ? obj.lastYtVideoId : null,
     savedAt: Number(obj.savedAt) || Date.now(),
   };
 }
@@ -85,11 +97,7 @@ function normalize(raw: unknown): SavedPlayback | null {
 function load(): void {
   if (loaded) return;
   loaded = true;
-  try {
-    cache = normalize(JSON.parse(readFileSync(playbackFile(), 'utf8')));
-  } catch {
-    cache = null;
-  }
+  cache = normalize(readConfigJson(PLAYBACK_FILE));
 }
 
 /** Returns the last saved playback state from config/playback.json, or null if none exists. */
@@ -127,11 +135,7 @@ export function playbackFlush(): void {
   }
   if (!dirty || !cache) return;
   dirty = false;
-  const file = playbackFile();
-  mkdirSync(dirname(file), { recursive: true });
-  const temp = `${file}.tmp`;
-  writeFileSync(temp, JSON.stringify(cache, null, 2));
-  renameSync(temp, file);
+  writeConfigJson(PLAYBACK_FILE, cache);
 }
 
 function scheduleFlush(): void {

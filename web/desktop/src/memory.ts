@@ -6,7 +6,7 @@ import { join } from 'node:path';
  * While the window is minimised or in the tray, nobody sees the page, so it
  * goes to the background as a browser tab would: it stops drawing and decoding
  * the video preview, and the music plays on (the player's fades run on timers
- * for this, web/app/src/state/player.ts). The command-line switches in
+ * for this, app/src/state/player.ts). The command-line switches in
  * main.ts still keep the process at full priority and its timers at full
  * pace, so Automix's analysis isn't slowed. On Windows, the memory the app
  * then isn't using goes back to the system.
@@ -36,7 +36,11 @@ export function releaseMemoryWhileHidden(window: BrowserWindow): void {
  */
 function trimWorkingSets(): void {
   if (process.platform !== 'win32') return;
-  const pids = app.getAppMetrics().map(({ pid }) => pid);
+  // Never page out Chromium's live Audio Service process while music may be playing.
+  const pids = app
+    .getAppMetrics()
+    .filter((m) => !/\baudio\b/i.test(m.name ?? '') && !/\baudio\b/i.test(m.serviceName ?? ''))
+    .map(({ pid }) => pid);
   if (pids.length === 0) return;
   const script = `foreach ($id in ${pids.join(',')}) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { $p.MaxWorkingSet = $p.MaxWorkingSet } }`;
   // By full path: a bare name is looked up in the working directory and PATH first.

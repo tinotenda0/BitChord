@@ -16,6 +16,8 @@ files:
   - build/tray*.png
   - package.json
 asar: true
+asarUnpack:
+  - out/*.node
 npmRebuild: false
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 
@@ -34,10 +36,14 @@ mac:
   target:
     - target: dmg
       arch: [arm64, x64]
-  # No Apple Developer ID yet: ad-hoc signed, so Apple silicon runs it, but
-  # Gatekeeper asks the user to allow it once (README).
+  # Ad-hoc signed by default, so Apple silicon runs it, but Gatekeeper asks
+  # the user to allow it once. A release with the Developer ID secrets set
+  # (Desktop workflow) overrides identity with the Apple team id and turns on
+  # the hardened runtime, and electron-builder notarizes it.
   identity: '-'
   hardenedRuntime: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   gatekeeperAssess: false
 
 linux:

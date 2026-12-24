@@ -13,17 +13,33 @@ import { LYRIC_ORIGINS } from '../../extension/lib/lyricHosts';
 import { installRules } from '../../extension/lib/rules';
 import { installEngine, type RequestContext } from './dnr';
 import { releaseMemoryWhileHidden } from './memory';
-import { closeToTray, flushDesktopSettings, onSessionEnd, settingsNow, setUpTray } from './tray';
+import { attachTrayWindow, closeToTray, flushDesktopSettings, onSessionEnd, resolveTrayRpc, settingsNow, setUpTray, updateTrayPlayback } from './tray';
 import { setUpThumbar, type ThumbarController } from './thumbar';
 import { ensureAppFolders } from './appPaths';
-import { revealDownload, saveDownload } from './downloads';
+import { detectDesktopLogHeading } from './deviceInfo';
+import { deleteDownload, downloadExists, findAnimatedArt, handleLocalAudioRequest, handleLocalThumbRequest, listDownloads, readDownloadCover, readLyrics, revealDownload, saveAnimatedArt, saveDownload, saveLyrics } from './downloads';
 import { configFlush, configGet, configSet } from './configStore';
 import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './playbackStore';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
+import {
+  disposeExclusiveSync,
+  getExclusiveCapabilities,
+  getExclusivePlaybackState,
+  isExclusiveSupported,
+  listExclusiveDevices,
+  onExclusiveState,
+  pauseExclusivePlayback,
+  resumeExclusivePlayback,
+  seekExclusivePlayback,
+  startExclusivePlayback,
+  stopExclusivePlayback,
+} from './exclusiveAudio';
+import { serveConnect } from './connect/ipc';
+import { serveUpdates } from './updates';
 
 
 /**
- * BitChord's desktop app: the web player (web/app's build) in a window, with
+ * BitChord's desktop app: the web player (app's build) in a window, with
  * the companion extension's work done here instead of in a browser
  * extension. The page finds it as it finds the Firefox extension, through
  * window messages (preload.ts relays them over IPC), so the site's code is
@@ -38,6 +54,10 @@ const PAGE_ORIGIN = DEV ? DEV_ORIGIN : APP_ORIGIN;
 
 const RENDERER_DIR = join(__dirname, '..', 'renderer');
 
+const COVER_SCHEME = 'bitchord-cover';
+const LOCAL_SCHEME = 'bitchord-local';
+const THUMB_SCHEME = 'bitchord-thumb';
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: APP_SCHEME,
@@ -45,6 +65,18 @@ protocol.registerSchemesAsPrivileged([
   },
   // Addon audio, fetched without an Origin (addons.ts).
   mediaScheme,
+  {
+    scheme: COVER_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+  {
+    scheme: LOCAL_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+  {
+    scheme: THUMB_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
 ]);
 
 // Sites see Chrome; Google's sign-in windows keep Electron's own agent (windows.ts).
@@ -59,7 +91,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
-// `gc()` for the page (web/app/src/lib/gc.ts): Automix lets go of ~90 MB
+// `gc()` for the page (app/src/lib/gc.ts): Automix lets go of ~90 MB
 // decodes that an otherwise quiet music player can leave uncollected for
 // minutes. Measured: 273 MB → 123 MB in the page's process.
 app.commandLine.appendSwitch('js-flags', '--expose-gc');
@@ -99,7 +131,8 @@ function originOf(url: string | undefined): string | null {
 }
 
 /** BitChord's Listen Together and presence API, on whichever server the user picked. */
-const PARTY_PATH = /^\/(api\/(time|parties|presence|stats\/live)|ws\/parties)(\/|$)/;
+// Fork: + api/connect, marble's Connect on the jam server.
+const PARTY_PATH = /^\/(api\/(time|parties|connect|presence|stats\/live)|ws\/parties)(\/|$)/;
 
 function isPartyRequest(request: RequestContext): boolean {
   if (request.own || request.initiator !== appHost()) return false;
@@ -234,6 +267,10 @@ function createMainWindow(): void {
     autoHideMenuBar: true,
     frame: false,
     titleBarStyle: 'hidden',
+    // macOS keeps its own window buttons with the title bar hidden; they sit
+    // at the top of the sidebar, above the BitChord logo, which the sidebar
+    // leaves room for (app/src/shell/Sidebar.tsx, MAC_TRAFFIC_LIGHTS).
+    ...(process.platform === 'darwin' && { trafficLightPosition: { x: 18, y: 18 } }),
     icon: join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
@@ -248,6 +285,7 @@ function createMainWindow(): void {
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   thumbar?.attach(mainWindow);
+  attachTrayWindow(mainWindow);
 
   // Tell the page when the window enters or leaves OS full screen, so the
   // full-screen player can show or hide its own toggle accordingly.
@@ -307,28 +345,78 @@ function showMainWindow(): void {
 
 app.on('second-instance', showMainWindow);
 
-/** The page's Settings → Desktop section (web/app/src/desktop.ts, through preload.ts). */
+/** The page's Settings → Desktop section (app/src/desktop.ts, through preload.ts). */
 async function serveDesktopSettings(): Promise<void> {
   const update = await setUpTray(() => mainWindow, createMainWindow);
+  const deviceHeading = detectDesktopLogHeading(app.getVersion());
   ipcMain.handle('bitchord-desktop:settings', (event) => (fromPage(event) ? settingsNow() : null));
   ipcMain.handle('bitchord-desktop:set-settings', (event, change: unknown) =>
     fromPage(event) && change && typeof change === 'object' ? update(change) : null,
   );
+  ipcMain.handle('bitchord-desktop:device-heading', (event) => (fromPage(event) ? deviceHeading : null));
+}
+
+/** Serves embedded cover art directly from downloaded audio files inside `BitChord/songs`. */
+function serveDownloadedCovers(): void {
+  protocol.handle(COVER_SCHEME, async (request) => {
+    try {
+      const { pathname } = new URL(request.url);
+      const rawName = decodeURIComponent(pathname.replace(/^\/+/, ''));
+      const cover = await readDownloadCover(rawName);
+      if (!cover) return new Response(null, { status: 404 });
+      return new Response(new Uint8Array(cover.bytes), {
+        status: 200,
+        headers: {
+          'Content-Type': cover.mime,
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    } catch {
+      return new Response(null, { status: 404 });
+    }
+  });
 }
 
 app.whenReady().then(async () => {
-  ensureAppFolders();
+  try {
+    ensureAppFolders();
+  } catch (error) {
+    console.error('BitChord: failed creating app folders', error);
+  }
   serveRenderer();
   serveAddonMedia(PAGE_ORIGIN);
+  serveDownloadedCovers();
+  protocol.handle(LOCAL_SCHEME, (request) => handleLocalAudioRequest(request));
+  protocol.handle(THUMB_SCHEME, (request) => handleLocalThumbRequest(request));
   installHeaderRules();
   serveBridge();
   await serveDesktopSettings();
+  // BitChord Connect: phones running BitChord on this network (connect/manager.ts).
+  serveConnect(() => mainWindow, fromPage);
+  // Software updates from the fork's desktop releases (updates.ts, updateRelease.ts).
+  serveUpdates(() => mainWindow, fromPage);
 
   // The app's own folder in the user's Music directory, and its JSON config.
   ipcMain.handle('bitchord-app:get-root', (event) => (fromPage(event) ? ensureAppFolders() : null));
   ipcMain.handle('bitchord-downloads:save', (event, name: unknown, extension: unknown, bytes: unknown) =>
     fromPage(event) ? saveDownload(name, extension, bytes) : null,
   );
+  ipcMain.handle('bitchord-downloads:save-lyrics', (event, name: unknown, extension: unknown, content: unknown) =>
+    fromPage(event) ? saveLyrics(name, extension, content) : null,
+  );
+  ipcMain.handle('bitchord-downloads:read-lyrics', (event, path: unknown) =>
+    fromPage(event) ? readLyrics(path) : null,
+  );
+  ipcMain.handle('bitchord-downloads:save-animated-art', (event, name: unknown, extension: unknown, bytes: unknown) =>
+    fromPage(event) ? saveAnimatedArt(name, extension, bytes) : null,
+  );
+  ipcMain.handle('bitchord-downloads:find-animated-art', (event, query: unknown) =>
+    fromPage(event) ? findAnimatedArt(query) : null,
+  );
+  ipcMain.handle('bitchord-downloads:exists', (event, path: unknown) => (fromPage(event) ? downloadExists(path) : false));
+  ipcMain.handle('bitchord-downloads:list', (event) => (fromPage(event) ? listDownloads() : []));
+  ipcMain.handle('bitchord-downloads:remove', (event, path: unknown) => (fromPage(event) ? deleteDownload(path) : false));
   ipcMain.handle('bitchord-downloads:reveal', (event, path: unknown) => (fromPage(event) ? revealDownload(path) : false));
   ipcMain.handle('bitchord-config:get', (event) => (fromPage(event) ? configGet() : null));
   ipcMain.handle('bitchord-config:set', (event, patch: unknown) => {
@@ -348,6 +436,12 @@ app.whenReady().then(async () => {
   thumbar = setUpThumbar(() => mainWindow);
   ipcMain.on('bitchord-playback:thumbar', (event, state: unknown) => {
     if (fromPage(event)) thumbar?.update(state);
+  });
+  ipcMain.on('bitchord-playback:tray', (event, state: unknown) => {
+    if (fromPage(event)) updateTrayPlayback(state);
+  });
+  ipcMain.on('bitchord-playback:tray-rpc-result', (event, result: unknown) => {
+    if (fromPage(event)) resolveTrayRpc(result);
   });
 
   // Window full screen, backed by the OS (Windows API) rather than the page's
@@ -374,6 +468,52 @@ app.whenReady().then(async () => {
   ipcMain.on('window:close', (event) => {
     if (fromPage(event)) mainWindow?.close();
   });
+  // macOS draws its own window buttons (the traffic lights) over the page; the
+  // full-screen player has its own chrome there, so it hides them while open.
+  ipcMain.on('window:set-buttons-visible', (event, on: unknown) => {
+    if (!fromPage(event) || !mainWindow || process.platform !== 'darwin') return;
+    mainWindow.setWindowButtonVisibility(!!on);
+  });
+  ipcMain.on('bitchord-desktop:open-external', (event, url: unknown) => {
+    if (fromPage(event) && typeof url === 'string') openExternally(url);
+  });
+
+  // Native Bit-Perfect audio engine: WASAPI Exclusive, Windows only.
+  if (process.platform === 'win32') {
+    onExclusiveState((state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('bitchord-exclusive:state', state);
+      }
+    });
+    ipcMain.handle('bitchord-exclusive:supported', (event) => (fromPage(event) ? isExclusiveSupported() : false));
+    ipcMain.handle('bitchord-exclusive:capabilities', (event) => (fromPage(event) ? getExclusiveCapabilities() : null));
+    ipcMain.handle('bitchord-exclusive:devices', (event) => (fromPage(event) ? listExclusiveDevices() : []));
+    ipcMain.handle('bitchord-exclusive:state', (event) => (fromPage(event) ? getExclusivePlaybackState() : null));
+    ipcMain.handle('bitchord-exclusive:start', (event, options: unknown) => {
+      if (!fromPage(event) || !options || typeof options !== 'object') return null;
+      const opts = options as Record<string, unknown>;
+      const desktopCfg = settingsNow();
+      return startExclusivePlayback({
+        path: typeof opts.path === 'string' ? opts.path : undefined,
+        url: typeof opts.url === 'string' ? opts.url : undefined,
+        bytes: ArrayBuffer.isView(opts.bytes) ? (opts.bytes as Uint8Array) : undefined,
+        deviceId: 'deviceId' in opts ? (opts.deviceId as string | null) : desktopCfg.bitPerfectDeviceId,
+        autoExternalOnly: true,
+        startSec: typeof opts.startSec === 'number' ? opts.startSec : 0,
+        paused: typeof opts.paused === 'boolean' ? opts.paused : false,
+      });
+    });
+    ipcMain.handle('bitchord-exclusive:pause', (event) => {
+      if (fromPage(event)) pauseExclusivePlayback();
+    });
+    ipcMain.handle('bitchord-exclusive:resume', (event) => {
+      if (fromPage(event)) resumeExclusivePlayback();
+    });
+    ipcMain.handle('bitchord-exclusive:seek', (event, sec: unknown) => {
+      if (fromPage(event) && typeof sec === 'number') seekExclusivePlayback(sec);
+    });
+    ipcMain.handle('bitchord-exclusive:stop', (event) => (fromPage(event) ? stopExclusivePlayback() : undefined));
+  }
 
   createMainWindow();
   app.on('activate', showMainWindow);
@@ -384,6 +524,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  disposeExclusiveSync();
   thumbar?.dispose();
   playbackFlush();
   extensionStorage().flush();

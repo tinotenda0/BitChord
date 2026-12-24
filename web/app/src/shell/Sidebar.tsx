@@ -1,4 +1,4 @@
-import { ArrowUpRight, ListMusic, Settings } from 'lucide-react';
+import { ArrowUpRight, CircleArrowDown, ListMusic, Settings } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import { MdOutlineExtension } from 'react-icons/md';
 import { useLocation, useNavigate } from 'react-router';
@@ -29,6 +29,7 @@ import { useSpotifySignedIn } from '@/extension/useSpotifyAuth';
 import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import { AccountButton } from './AccountButton';
+import { openUpdateDialog, useSoftwareUpdate } from './softwareUpdate';
 import {
   getLastNonSettingsHref,
   getLastSearchHref,
@@ -221,6 +222,7 @@ export function Sidebar() {
   const drawerOpen = useUi((s) => s.drawerOpen);
   const setDrawerOpen = useUi((s) => s.setDrawerOpen);
   const update = useExtensionUpdate();
+  const softwareUpdate = useSoftwareUpdate();
   const signedIn = useSignedIn();
   const spotifySignedIn = useSpotifySignedIn();
   const close = () => setDrawerOpen(false);
@@ -272,6 +274,23 @@ export function Sidebar() {
                 </span>
               )}
             </SectionNavLink>
+          )}
+          {config.desktop && softwareUpdate?.available && (
+            <button type="button" className={`${item} w-full text-left`} onClick={openUpdateDialog}>
+              <span className={icon}>
+                <CircleArrowDown size={18} />
+              </span>
+              <span className={navLabel}>
+                {softwareUpdate.download.state === 'ready'
+                  ? 'Install Update'
+                  : softwareUpdate.download.state === 'downloading'
+                    ? 'Downloading Update…'
+                    : 'Software Update'}
+              </span>
+              <span className="ml-auto rounded-[10px] bg-key px-[7px] py-0.5 type-subhead-emphasized text-white" title={`BitChord ${softwareUpdate.available.version} is available`}>
+                {softwareUpdate.available.version}
+              </span>
+            </button>
           )}
           {!config.desktop && <AccountButton />}
           <div className="flex items-center justify-between gap-2">

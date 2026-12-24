@@ -33,6 +33,7 @@ function nowPlaying(): DiscordNowPlaying | null {
     positionMs: Math.round((audio?.currentTime ?? 0) * 1000),
     durationMs: Math.round(durationSec * 1000),
     playbackRate: audio?.playbackRate || 1,
+    audioQuality: null,
   };
 }
 
