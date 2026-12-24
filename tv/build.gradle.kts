@@ -91,10 +91,10 @@ android {
         // Haze falls back to a translucent scrim below that.
         minSdk = 26
         targetSdk = 36
-        versionCode = 47
+        versionCode = 48
         // Fork: CI stamps the version a build is published under, as for the phone app,
         // so the update check can tell which release it is.
-        versionName = providers.gradleProperty("bitchord.version").orNull ?: "1.11.1"
+        versionName = providers.gradleProperty("bitchord.version").orNull ?: "1.12"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

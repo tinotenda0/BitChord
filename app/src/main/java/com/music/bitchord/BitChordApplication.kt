@@ -121,6 +121,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // Fork: the family gateway's credentials. Its own encrypted store, opened
         // here on the main thread after AuthStore for the master-key reason below.
         com.music.bitchord.gateway.Gateway.init(this)
+        com.music.bitchord.data.discord.SuperProperties.init(this)
         // Opened off the main thread, alongside everything below: none of these
         // reads a setting or the session, and between them they are the slowest
         // opens at startup — SourceRegistry's encrypted store most of all.
@@ -286,7 +287,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
                     chain.request().newBuilder()
                         .header(
                             "User-Agent",
-                            "BitChord/${BuildConfig.VERSION_NAME} (Android; +https://github.com/kushagrasinghx/BitChord)",
+                            "BitChord/${BuildConfig.VERSION_NAME} (Android; +https://github.com/TeamBitChord/BitChord)",
                         )
                         .build(),
                 )
