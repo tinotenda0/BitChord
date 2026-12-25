@@ -14,6 +14,7 @@ import { gatewayCall, marbleAccount, useMarbleAccount } from './account';
  */
 
 interface Session {
+  user?: string;
   videoId: string;
   title: string;
   artist: string;
@@ -26,6 +27,8 @@ interface Session {
 }
 
 interface ListeningEvent {
+  /** Whose listen it was: somebody else may be signed in by the time it's sent. */
+  user?: string;
   eventId: string;
   videoId: string;
   title: string;
@@ -70,7 +73,8 @@ function audible(): boolean {
 }
 
 function sample(): void {
-  if (!marbleAccount()) return;
+  const account = marbleAccount();
+  if (!account) return;
   if (!audible()) {
     if (session && !session.paused) {
       session = { ...session, paused: true };
@@ -81,11 +85,12 @@ function sample(): void {
   const { nowPlaying, queue, index } = usePlayer.getState();
   if (!nowPlaying) return;
   const now = Date.now();
-  if (!session || session.videoId !== nowPlaying.videoId) {
+  if (!session || session.videoId !== nowPlaying.videoId || (session.user && session.user !== account.username)) {
     if (session) finish(session);
     const entry = queue[index]?.track;
     // A new stretch anchors the clock and counts nothing yet: the time before the first tick is unknown.
     session = {
+      user: account.username,
       videoId: nowPlaying.videoId,
       title: nowPlaying.title,
       artist: nowPlaying.artist,
@@ -117,6 +122,7 @@ function finish(finished: Session): void {
   writeOutbox([
     ...readOutbox(),
     {
+      ...(finished.user && { user: finished.user }),
       eventId: crypto.randomUUID(),
       videoId: finished.videoId,
       title: finished.title,
@@ -136,10 +142,11 @@ const songId = (videoId: string) => `yt-${videoId}`;
 
 /** Sends whatever is waiting; what can't go now stays for the next try. */
 async function drain(): Promise<void> {
-  if (draining || !marbleAccount()) return;
+  const account = marbleAccount();
+  if (draining || !account) return;
   draining = true;
   try {
-    const queued = readOutbox();
+    const queued = readOutbox().filter((e) => !e.user || e.user === account.username);
     const staleBefore = Date.now() - LIVE_WINDOW_MS;
     const stale = queued.filter((e) => e.endTime < staleBefore);
     const recent = queued.filter((e) => e.endTime >= staleBefore);
@@ -148,6 +155,7 @@ async function drain(): Promise<void> {
       const batch = stale.slice(i, i + IMPORT_BATCH);
       try {
         await gatewayCall('importListeningEvents', {}, {
+          account,
           body: batch.map((e) => ({
             eventId: e.eventId,
             songId: songId(e.videoId),
@@ -178,7 +186,7 @@ async function drain(): Promise<void> {
           startTime: String(e.startTime),
           endTime: String(e.endTime),
           trackDurationMs: String(e.trackDurationMs),
-        });
+        }, { account });
         sent.add(e.eventId);
       } catch {
         break;
@@ -204,7 +212,7 @@ export function startListeningStats(): () => void {
   const onOnline = () => void drain();
   window.addEventListener('online', onOnline);
   const offAccount = useMarbleAccount.subscribe((s, before) => {
-    if (s.account && !before.account) void drain();
+    if (s.account && s.account.username !== before.account?.username) void drain();
   });
   return () => {
     clearInterval(tick);

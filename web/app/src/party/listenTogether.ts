@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { config } from '@/config';
 import { ytAuthSnapshot } from '@/extension/useYtAuth';
-import { marbleAccount, tokenLogin, useMarbleAccount } from '@/marble/account';
+import { loginRejected, marbleAccount, tokenLogin, useMarbleAccount } from '@/marble/account';
 import { ServerClock } from './clock';
 import { cleanCode, CODE_LENGTH, sanitizeServerUrl } from './invite';
 import {
@@ -420,17 +420,18 @@ export async function signInConnect(): Promise<void> {
         playing: playingNow(),
       }),
     });
-    // Signed out, or into a jam, while that was in flight.
-    if (!marbleAccount() || inJam()) {
+    // Signed out, over to somebody else, or into a jam, while that was in flight.
+    if (marbleAccount()?.username !== account.username || inJam()) {
       void releaseSlot(DEFAULT_SERVER, membership.code, membership.token);
       return;
     }
     connectBackoff = 1000;
     adoptMembership(DEFAULT_SERVER, membership);
   } catch (error) {
-    if (!marbleAccount() || inJam()) return;
+    if (marbleAccount()?.username !== account.username || inJam()) return;
     const code = error instanceof PartyError ? error.code : 'unreachable';
     useParty.setState({ connectError: messageOf(error) });
+    if (code === 'bad_login') loginRejected(account);
     // Not a blip: no Connect on this server, or a login it refuses. Asked again only now and then.
     const wait = code === 'bad_login' || code === 'connect_disabled' ? 30 * 60_000 : connectBackoff;
     connectBackoff = Math.min(connectBackoff * 2, 30_000);
@@ -472,8 +473,11 @@ export function startConnect(): () => void {
   void signInConnect();
   const off = useMarbleAccount.subscribe((now, before) => {
     if (now.account === before.account) return;
+    const same = !!now.account && now.account.username === before.account?.username;
+    // The same person, by a device key now rather than their password: nothing to redo.
+    if (same && useParty.getState().kind === 'connect' && useParty.getState().code) return;
+    if (!same) stopConnect();
     if (now.account) void signInConnect();
-    else stopConnect();
   });
   return () => {
     off();

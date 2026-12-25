@@ -1,7 +1,10 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { MarbleError, signInToMarble, signOutOfMarble, useMarbleAccount } from '@/marble/account';
+import { useSignedIn } from '@/data/music/queries';
+import { gatewayCall, MarbleError, marbleDeviceId, signInToMarble, signOutOfMarble, useMarbleAccount } from '@/marble/account';
+import { signInWithGoogle, useGoogleLink, type LinkProblem } from '@/marble/googleLink';
 import { defaultWebDeviceName, setWebDeviceName, useParty, webDeviceName } from '@/party/listenTogether';
 import { settingsUi } from './settingsStyles';
 
@@ -9,20 +12,36 @@ import { settingsUi } from './settingsStyles';
  * Fork: marble in Settings › Account & Integrations, a row like Spotify's. The
  * login is for Connect (play on, and from, the account's own devices) and
  * listening stats only; music comes from YouTube Music through the extension.
+ * A linked Google account signs in by itself (googleLink.ts); the password is the fallback.
  */
+const PROBLEM: Record<LinkProblem, string> = {
+  not_linked: 'This Google account isn’t linked yet. Sign in with your password once to link it.',
+  confirm_link: 'Another Google account already signs in to this marble account.',
+  linked_elsewhere: 'This Google account signs in to a different marble account.',
+  device_removed: 'This device was removed. Sign in with your password to use it again.',
+  failed: 'Google sign-in didn’t work. Try again, or use your password.',
+};
+
 export function MarbleIntegration() {
   const account = useMarbleAccount((s) => s.account);
   const connection = useParty((s) => (s.kind === 'connect' && s.code ? s.connection : null));
   const connectError = useParty((s) => s.connectError);
   const inJam = useParty((s) => s.kind === 'jam' && !!s.code);
   const [signingIn, setSigningIn] = useState(false);
+  const google = useSignedIn();
+  const { busy, problem } = useGoogleLink();
 
   if (!account) {
     return (
       <span className={settingsUi.value}>
-        Not signed in
+        <span title={problem ? PROBLEM[problem] : undefined}>{busy ? 'Signing in…' : 'Not signed in'}</span>
+        {google && (
+          <button className={settingsUi.inlineButton} disabled={busy} title={problem ? PROBLEM[problem] : undefined} onClick={() => void signInWithGoogle()}>
+            Use Google
+          </button>
+        )}
         <button className={settingsUi.inlineButton} onClick={() => setSigningIn(true)}>
-          Sign In
+          Use Password
         </button>
         {signingIn && <MarbleSignIn onClose={() => setSigningIn(false)} />}
       </span>
@@ -35,6 +54,16 @@ export function MarbleIntegration() {
     <span className={settingsUi.value}>
       <span title={detail}>Signed in as {account.username}</span>
       {live && <span className={settingsUi.dot} aria-label="Connected" />}
+      {google && !account.google && (
+        <button
+          className={settingsUi.inlineButton}
+          disabled={busy || problem === 'linked_elsewhere'}
+          title={problem ? PROBLEM[problem] : 'Your Google account then signs you in to marble on every device'}
+          onClick={() => void signInWithGoogle(true)}
+        >
+          {busy ? 'Linking…' : 'Link Google'}
+        </button>
+      )}
       <button className={settingsUi.inlineButton} onClick={signOutOfMarble}>
         Sign Out
       </button>
@@ -68,6 +97,69 @@ export function MarbleDeviceName() {
         onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
       />
     </label>
+  );
+}
+
+interface MarbleLinks {
+  googleLinks: {
+    links: { channelId: string; name: string }[];
+    devices: { deviceId: string; name: string; lastSeen: number }[];
+  };
+}
+
+/** Fork: the Google accounts that sign in to this marble account, and the devices that did. */
+export function MarbleAccess() {
+  const account = useMarbleAccount((s) => s.account);
+  const client = useQueryClient();
+  const key = ['marble', 'google-links', account?.username, account?.google ?? null];
+  const query = useQuery({ queryKey: key, queryFn: () => gatewayCall<MarbleLinks>('getGoogleLinks'), enabled: !!account, staleTime: 30_000, retry: false });
+  const change = useMutation({
+    mutationFn: ({ endpoint, params }: { endpoint: string; params: Record<string, string> }) => gatewayCall(endpoint, params),
+    onSettled: () => client.invalidateQueries({ queryKey: ['marble', 'google-links'] }),
+  });
+  if (!account || !query.data) return null;
+  const { links, devices } = query.data.googleLinks;
+  return (
+    <>
+      {links.map((link) => (
+        <div key={link.channelId} className={settingsUi.integrationPlain}>
+          <span className={settingsUi.integrationName}>{link.name || 'Google account'}</span>
+          <span className={settingsUi.value}>
+            Signs in to marble
+            <button
+              className={settingsUi.inlineButton}
+              disabled={change.isPending}
+              onClick={() => {
+                if (window.confirm(`Stop ${link.name || 'this Google account'} signing in to marble? Devices it signed in will be signed out.`))
+                  change.mutate({ endpoint: 'unlinkGoogle', params: { channelId: link.channelId } });
+              }}
+            >
+              Unlink
+            </button>
+          </span>
+        </div>
+      ))}
+      {devices.map((device) => (
+        <div key={device.deviceId} className={settingsUi.integrationPlain}>
+          <span className={settingsUi.integrationName}>{device.name || 'Unnamed device'}</span>
+          <span className={settingsUi.value}>
+            {device.deviceId === marbleDeviceId() ? 'This device' : `Last used ${new Date(device.lastSeen).toLocaleDateString()}`}
+            {device.deviceId !== marbleDeviceId() && (
+              <button
+                className={settingsUi.inlineButton}
+                disabled={change.isPending}
+                onClick={() => {
+                  if (window.confirm(`Sign ${device.name || 'this device'} out of marble? It will need your marble password to come back.`))
+                    change.mutate({ endpoint: 'removeDeviceKey', params: { deviceId: device.deviceId } });
+                }}
+              >
+                Remove
+              </button>
+            )}
+          </span>
+        </div>
+      ))}
+    </>
   );
 }
 

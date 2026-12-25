@@ -322,21 +322,27 @@ export async function addToPlaylist(playlistId: string, videoId: string): Promis
 }
 
 /**
- * A new private playlist holding [videoIds], as YtMusicRepository.createPlaylist
+ * A new playlist (private unless said otherwise) holding [videoIds], as YtMusicRepository.createPlaylist
  * makes one (InnerTube `playlist/create`). Returns its id, without the VL.
  */
-export async function createPlaylist(title: string, videoIds: string[], description = ''): Promise<string> {
+export async function createPlaylist(title: string, videoIds: string[], description = '', privacyStatus: 'PRIVATE' | 'UNLISTED' = 'PRIVATE'): Promise<string> {
   const yt = await getSignedInnertube();
   const response = await yt.actions.execute('/playlist/create', {
     title,
     description,
-    privacyStatus: 'PRIVATE',
+    privacyStatus,
     videoIds,
     client: 'YTMUSIC',
   });
   const id = (response.data as { playlistId?: string } | undefined)?.playlistId;
   if (!id) throw new Error('YouTube Music did not make the playlist');
   return id;
+}
+
+/** Fork: deletes one of the account's own playlists, as Innertube.kt's deletePlaylist does. */
+export async function deletePlaylist(playlistId: string): Promise<void> {
+  const yt = await getSignedInnertube();
+  await yt.actions.execute('/playlist/delete', { playlistId: playlistId.replace(/^VL/, ''), client: 'YTMUSIC' });
 }
 
 // ---- AutoPlay (phase 6) -------------------------------------------------------------

@@ -1,4 +1,5 @@
 ﻿import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useFollowGoogle } from '@/marble/googleLink';
 import { startListeningStats } from '@/marble/listening';
 import { resumeSession, startConnect } from '@/party/listenTogether';
 import { startPartySync } from '@/party/partySync';
@@ -57,6 +58,8 @@ export function AppShell() {
       stopSync();
     };
   }, []);
+  // Fork: marble signs in as whoever YouTube Music is.
+  useFollowGoogle();
   // Fork: listening stats to marble, while music plays in this tab.
   useEffect(() => startListeningStats(), []);
   // Plays into the account's YouTube Music history (Settings › Share Listening Activity).

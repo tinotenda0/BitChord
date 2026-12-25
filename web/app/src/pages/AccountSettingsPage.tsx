@@ -12,7 +12,7 @@ import { useYoutubePremium } from '@/playback/youtube/premium';
 import { useSignedIn } from '@/data/music/queries';
 import { Glyph, LinkRow } from './SettingsPage';
 import { CanvasToggle, DiscordIntegration, SpotifyIntegration, Toggle } from './IntegrationSettings';
-import { MarbleDeviceName, MarbleIntegration } from './MarbleSettings';
+import { MarbleAccess, MarbleDeviceName, MarbleIntegration } from './MarbleSettings';
 import { settingsUi } from './settingsStyles';
 
 function youtubeText(auth: ReturnType<typeof useYtAuth>): string {
@@ -66,6 +66,7 @@ export default function AccountSettingsPage() {
             <MarbleIntegration />
           </div>
           <MarbleDeviceName />
+          <MarbleAccess />
           {present && discord.state === 'ready' && discord.discord.available && (
             <LinkRow to="/settings/discord" icon={<Glyph Icon={SiDiscord} color="#5865f2" />} title="Discord" value={discordText} />
           )}
