@@ -156,6 +156,18 @@ class TvSettingsPinTest {
         assertEquals("120000", fakePrefs.getString("tv_profile_pin_$profileId", null)!!.split(':')[1])
         assertTrue(TvSettings.verifyProfilePin(profileId, "2468"))
     }
+
+    @Test
+    fun signingOneAccountOutKeepsTheOthersLocked() {
+        TvSettings.setProfilePin("mine", "1234")
+        TvSettings.setProfilePin("theirs", "5678")
+
+        TvSettings.wipePins(listOf("theirs", "default:theirs"))
+
+        assertTrue(TvSettings.isProfileLocked("mine"))
+        assertTrue(TvSettings.verifyProfilePin("mine", "1234"))
+        assertFalse(TvSettings.isProfileLocked("theirs"))
+    }
 }
 
 class FakeSharedPreferences : SharedPreferences {
@@ -253,17 +265,5 @@ class FakeSharedPreferences : SharedPreferences {
             pending.clear()
             clear = false
         }
-    }
-
-    @Test
-    fun signingOneAccountOutKeepsTheOthersLocked() {
-        TvSettings.setProfilePin("mine", "1234")
-        TvSettings.setProfilePin("theirs", "5678")
-
-        TvSettings.wipePins(listOf("theirs", "default:theirs"))
-
-        assertTrue(TvSettings.isProfileLocked("mine"))
-        assertTrue(TvSettings.verifyProfilePin("mine", "1234"))
-        assertFalse(TvSettings.isProfileLocked("theirs"))
     }
 }
