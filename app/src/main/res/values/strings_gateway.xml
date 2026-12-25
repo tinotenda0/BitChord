@@ -62,4 +62,17 @@
     <string name="share_lyrics_as_text">As text</string>
     <!-- Android Auto: jams and shuffle -->
     <!-- Android Auto, templated screens -->
+    <!-- One sign-in: the gateway follows the Google account (GoogleLink). -->
+    <string name="gateway_signed_in_google">Signed in as %1$s with Google</string>
+    <string name="gateway_google_use">Use your Google account</string>
+    <string name="gateway_google_link">Link this Google account</string>
+    <string name="gateway_google_use_subtitle">Signs in with the account YouTube Music uses</string>
+    <string name="gateway_google_link_subtitle">Then Google signs you in here on every device</string>
+    <string name="gateway_google_busy">Checking your Google account…</string>
+    <string name="gateway_google_not_linked">Not linked yet. Sign in with your password once to link it</string>
+    <string name="gateway_google_elsewhere">This Google account belongs to a different gateway account</string>
+    <string name="gateway_google_removed">This device was removed. Sign in with your password</string>
+    <string name="gateway_google_failed">Couldn\'t check your Google account. Tap to try again</string>
+    <string name="gateway_google_linked">%1$s now signs in to the gateway as %2$s</string>
+    <string name="gateway_use_password">Sign in with a password</string>
 </resources>

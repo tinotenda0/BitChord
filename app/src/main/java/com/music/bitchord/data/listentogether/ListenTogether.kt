@@ -45,6 +45,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -714,6 +715,15 @@ object ListenTogether {
 
         appContext = context.applicationContext
         _connectEnabled.value = prefs.getBoolean(KEY_CONNECT, true)
+        // Fork: somebody else is using the app: out of the last person's devices, into theirs.
+        scope.launch {
+            com.music.bitchord.gateway.Gateway.username.drop(1).collect {
+                switchMutex.withLock { if (_state.value.isConnect) leaveLocked() }
+                // The last person's backoff isn't theirs.
+                homeFailures = 0
+                homeRetryAtMs = 0L
+            }
+        }
         _pushEndpoint.value = prefs.getString(KEY_PUSH_ENDPOINT, null)
         _remoteVolumeAllowed.value = prefs.getBoolean(KEY_REMOTE_VOLUME, true)
         val code = prefs.getString(KEY_CODE, null)
@@ -1012,6 +1022,8 @@ object ListenTogether {
                     else -> minOf(5 * 60_000L, 15_000L shl minOf(homeFailures - 1, 5))
                 }
                 homeRetryAtMs = android.os.SystemClock.elapsedRealtime() + wait
+                // A device key can be taken away from another device; this gets a new one if it may.
+                if (code == "bad_login") com.music.bitchord.gateway.Gateway.recheck()
                 Log.i(TAG, "connect not joined ($code), retrying in ${wait / 1000}s: ${redact(failure.message)}")
             }
         }

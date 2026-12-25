@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.music.bitchord.gateway.Gateway
+import com.music.bitchord.gateway.GoogleLink
 import com.music.bitchord.ui.tv.auth.TvAuthServer
 import com.music.bitchord.ui.tv.auth.TvQrCodeView
 import com.music.bitchord.ui.tv.components.TvActivityIndicator
@@ -44,17 +45,56 @@ import kotlinx.coroutines.runBlocking
  * and counts what it plays in the account's stats.
  */
 @Composable
-fun TvGatewayDialog(onDismiss: () -> Unit) {
+fun TvGatewayDialog(canUseGoogle: Boolean, onDismiss: () -> Unit) {
     val user by Gateway.username.collectAsState()
+    val byGoogle by Gateway.byGoogle.collectAsState()
+    val google by GoogleLink.state.collectAsState()
+    var usePassword by remember { mutableStateOf(false) }
     if (user.isNotEmpty()) {
         TvDialog(
             title = "Marble Account",
-            message = "Signed in as $user. This TV is one of your Connect devices, and what it plays counts in your stats.",
+            message = when {
+                byGoogle -> "Signed in as $user with Google. Switching profile on this TV switches Marble too."
+                google.busy -> "Signed in as $user. Checking your Google account…"
+                google.problem == GoogleLink.Problem.ELSEWHERE ->
+                    "Signed in as $user, but this profile's Google account belongs to a different Marble account."
+                google.problem == GoogleLink.Problem.FAILED -> "Signed in as $user. Couldn't check your Google account."
+                else -> "Signed in as $user. Link this profile's Google account and it signs in to Marble by itself, on every device."
+            },
             onDismissRequest = onDismiss,
         ) {
+            if (!byGoogle && canUseGoogle && !google.busy) {
+                TvDialogButton(text = "Link This Profile", onClick = { GoogleLink.signInNow(confirmed = true) })
+                Spacer(modifier = Modifier.height(10.dp))
+            }
             TvDialogButton(text = "Sign Out", destructive = true, onClick = { Gateway.signOut() })
             Spacer(modifier = Modifier.height(10.dp))
             TvDialogButton(text = "Done", onClick = onDismiss, initialFocus = true)
+        }
+        return
+    }
+
+    if (canUseGoogle && !usePassword) {
+        TvDialog(
+            title = "Sign In to Marble",
+            message = when {
+                google.busy -> "Checking your Google account…"
+                google.problem == GoogleLink.Problem.NOT_LINKED ->
+                    "This profile isn't linked to a Marble account yet. Sign in with your Marble password once to link it."
+                google.problem == GoogleLink.Problem.REMOVED ->
+                    "This TV was removed from your Marble account. Sign in with your Marble password to add it back."
+                google.problem == GoogleLink.Problem.FAILED -> "Couldn't check your Google account."
+                else -> "Use the Google account this profile is signed in with."
+            },
+            onDismissRequest = onDismiss,
+        ) {
+            if (!google.busy) {
+                TvDialogButton(text = "Use Google", onClick = { GoogleLink.signInNow() })
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+            TvDialogButton(text = "Use Password", onClick = { usePassword = true })
+            Spacer(modifier = Modifier.height(10.dp))
+            TvDialogButton(text = "Back", onClick = onDismiss, initialFocus = true)
         }
         return
     }

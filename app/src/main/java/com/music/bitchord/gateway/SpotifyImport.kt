@@ -119,10 +119,15 @@ object SpotifyImport {
 
     /** Asks the gateway what Spotify history the account holds. */
     fun refreshImported() {
-        if (!Gateway.signedIn) return
+        val login = Gateway.login()
+        if (login == null) {
+            _imported.value = null
+            return
+        }
         scope.launch {
-            val history = Gateway.call("getSpotifyHistory").getOrNull()?.get("spotifyHistory")?.jsonObject
+            val history = Gateway.call("getSpotifyHistory", login = login).getOrNull()?.get("spotifyHistory")?.jsonObject
                 ?: return@launch
+            if (Gateway.login()?.user != login.user) return@launch
             _imported.value = Imported(
                 plays = history["plays"]?.jsonPrimitive?.intOrNull ?: 0,
                 fromMs = history["from"]?.jsonPrimitive?.longOrNull ?: 0L,
@@ -145,6 +150,8 @@ object SpotifyImport {
     }
 
     private suspend fun import(context: Context, uri: Uri): State {
+        // Theirs to the end, whoever is using the app by then.
+        val login = Gateway.login() ?: error("Not signed in to the gateway")
         val name = displayName(context, uri)
         val streams = context.contentResolver.openInputStream(uri)?.use { SpotifyHistoryParser.read(name, it) }
             ?: error("Couldn't open that file")
@@ -188,7 +195,7 @@ object SpotifyImport {
         uploads.chunked(UPLOAD_BATCH).forEachIndexed { index, batch ->
             val body = Gateway.json.encodeToString(ListSerializer(Upload.serializer()), batch)
                 .toRequestBody("application/json".toMediaType())
-            val result = Gateway.call("importSpotifyHistory", body = body).getOrThrow()["import"]?.jsonObject
+            val result = Gateway.call("importSpotifyHistory", body = body, login = login).getOrThrow()["import"]?.jsonObject
             added += result?.get("accepted")?.jsonPrimitive?.intOrNull ?: 0
             already += result?.get("duplicates")?.jsonPrimitive?.intOrNull ?: 0
             _state.value = State.Uploading(minOf((index + 1) * UPLOAD_BATCH, uploads.size), uploads.size)

@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,6 +36,8 @@ data class ListeningEvent(
     val endTime: Long,
     /** The track's own length, so the gateway can tell a skip from a finish. 0 when unknown. */
     val trackDurationMs: Long = 0L,
+    /** Fork: whose listen it is, since people switch on one device. Empty from before that was kept. */
+    val user: String = "",
 )
 
 /**
@@ -71,6 +74,7 @@ object GatewayListening {
         val listenedMs: Long = 0L,
         val lastSampleAt: Long,
         val paused: Boolean = false,
+        val user: String = "",
     )
 
     private var session: Session? = null
@@ -107,6 +111,14 @@ object GatewayListening {
             outboxLock.withLock { _pending.value = readOutbox() }
             drain()
         }
+        // Fork: another person means another account's stats, and their own backlog to send.
+        scope.launch {
+            Gateway.username.drop(1).collect {
+                GatewayStats.invalidate()
+                ListeningStatsWidget.refresh(appContext)
+                drain()
+            }
+        }
         // Fork: send what queued up offline as soon as there is a connection
         // again, not only after the next listen finishes; until then the stats
         // on every other device lag behind this one.
@@ -125,10 +137,16 @@ object GatewayListening {
     /** Called on every playback sample, while audio is actually playing. */
     @Synchronized
     fun onSample(song: Song, durationMs: Long) {
-        if (!ready || !Gateway.signedIn) return
+        val user = Gateway.username.value
+        if (!ready) return
+        if (user.isEmpty()) {
+            // Signed out part way: what was heard until then still counts for them.
+            session?.let(::finish)
+            return
+        }
         val now = System.currentTimeMillis()
         val current = session
-        if (current == null || current.videoId != song.videoId) {
+        if (current == null || current.videoId != song.videoId || current.user != user) {
             current?.let(::finish)
             // A new stretch anchors the clock and contributes nothing yet, as
             // ListeningRecorder does: the time before the first tick is unknown.
@@ -140,6 +158,7 @@ object GatewayListening {
                 cover = song.thumbnailUrl.orEmpty(),
                 trackDurationMs = durationMs.coerceAtLeast(0L),
                 lastSampleAt = now,
+                user = user,
             )
             return
         }
@@ -187,6 +206,7 @@ object GatewayListening {
             startTime = end - finished.listenedMs,
             endTime = end,
             trackDurationMs = finished.trackDurationMs,
+            user = finished.user,
         )
         scope.launch {
             outboxLock.withLock { writeOutbox(readOutbox() + event) }
@@ -205,17 +225,19 @@ object GatewayListening {
     fun drain() {
         if (!ready) return
         scope.launch {
-            if (!Gateway.signedIn || !drainLock.tryLock()) return@launch
+            val login = Gateway.login() ?: return@launch
+            if (!drainLock.tryLock()) return@launch
             try {
-                val queued = outboxLock.withLock { readOutbox() }
+                // Only their own: somebody else's wait for them to be back.
+                val queued = outboxLock.withLock { readOutbox() }.filter { it.isFrom(login.user) }
                 val staleBefore = System.currentTimeMillis() - LIVE_WINDOW_MS
                 val (stale, recent) = queued.partition { it.endTime < staleBefore }
                 val sent = mutableSetOf<String>()
                 for (batch in stale.chunked(IMPORT_BATCH)) {
-                    if (import(batch)) sent += batch.map { it.eventId } else break
+                    if (import(batch, login)) sent += batch.map { it.eventId } else break
                 }
                 for (event in recent) {
-                    if (report(event)) sent += event.eventId else break
+                    if (report(event, login)) sent += event.eventId else break
                 }
                 if (sent.isNotEmpty()) {
                     outboxLock.withLock { writeOutbox(readOutbox().filterNot { it.eventId in sent }) }
@@ -225,10 +247,12 @@ object GatewayListening {
             } finally {
                 drainLock.unlock()
             }
+            // Switched meanwhile, when their own go was turned away.
+            if (Gateway.login().let { it != null && it.user != login.user }) drain()
         }
     }
 
-    private suspend fun report(event: ListeningEvent): Boolean =
+    private suspend fun report(event: ListeningEvent, login: GatewayLogin): Boolean =
         Gateway.call(
             "reportListeningEvent",
             listOf(
@@ -243,15 +267,16 @@ object GatewayListening {
                 "endTime" to event.endTime.toString(),
                 "trackDurationMs" to event.trackDurationMs.toString(),
             ),
+            login = login,
         ).onFailure { Log.w(TAG, "Listening event not sent yet: ${it.message}") }.isSuccess
 
     /** Bulk upload for a backlog: `importListeningEvents` takes a JSON array body. */
-    private suspend fun import(events: List<ListeningEvent>): Boolean {
+    private suspend fun import(events: List<ListeningEvent>, login: GatewayLogin): Boolean {
         val body = Gateway.json.encodeToString(
             ListSerializer(ImportEvent.serializer()),
             events.map { ImportEvent(it.eventId, Gateway.songId(it.videoId), it) },
         ).toRequestBody("application/json".toMediaType())
-        return Gateway.call("importListeningEvents", body = body).isSuccess
+        return Gateway.call("importListeningEvents", body = body, login = login).isSuccess
     }
 
     @Serializable
@@ -269,6 +294,8 @@ object GatewayListening {
         constructor(id: String, songId: String, e: ListeningEvent) :
             this(id, songId, e.title, e.artist, e.album, e.cover, e.durationMs, e.startTime, e.endTime)
     }
+
+    internal fun ListeningEvent.isFrom(user: String): Boolean = this.user.isEmpty() || this.user.equals(user, ignoreCase = true)
 
     private fun readOutbox(): List<ListeningEvent> {
         if (!outboxFile.exists()) return emptyList()

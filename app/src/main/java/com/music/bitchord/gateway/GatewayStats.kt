@@ -64,6 +64,7 @@ object GatewayStats {
     @Volatile private var version = 0L
 
     private class Memo(
+        val user: String,
         val period: ReplayPeriod,
         val version: Long,
         val pending: Int,
@@ -138,12 +139,12 @@ object GatewayStats {
         }
 
     private suspend fun summary(period: ReplayPeriod): ReplaySummary = withContext(Dispatchers.Default) {
-        val all = allEvents()
-        val pending = GatewayListening.pending.value.size
+        val (user, all) = eventsOf()
+        val pending = GatewayListening.pending.value.count { it.user.isEmpty() || it.user.equals(user, ignoreCase = true) }
         val today = LocalDate.now()
         val facts = ArtistFacts.revision.value
         memo?.takeIf {
-            it.period == period && it.version == version && it.pending == pending &&
+            it.user == user && it.period == period && it.version == version && it.pending == pending &&
                 it.facts == facts && it.day == today
         }?.let { return@withContext it.summary }
 
@@ -153,22 +154,27 @@ object GatewayStats {
             zone,
         )
         ListeningStats.summaryOf(buckets, period, today).also {
-            memo = Memo(period, version, pending, facts, today, it)
+            memo = Memo(user, period, version, pending, facts, today, it)
         }
     }
 
     /** Confirmed events plus anything still queued on this device, once each. */
-    private suspend fun allEvents(): List<ListeningEvent> {
-        val confirmed = refreshed()
-        val pending = GatewayListening.pending.value
-        if (pending.isEmpty()) return confirmed
+    private suspend fun allEvents(): List<ListeningEvent> = eventsOf().second
+
+    /** With whose they are, since people switch while they are being fetched. */
+    private suspend fun eventsOf(): Pair<String, List<ListeningEvent>> {
+        val login = Gateway.login() ?: return "" to emptyList()
+        val user = login.user
+        val confirmed = refreshed(login)
+        val pending = GatewayListening.pending.value.filter { it.user.isEmpty() || it.user.equals(user, ignoreCase = true) }
+        if (pending.isEmpty()) return user to confirmed
         val ids = confirmed.mapTo(HashSet()) { it.eventId }
-        return confirmed + pending.filterNot { it.eventId in ids }
+        return user to confirmed + pending.filterNot { it.eventId in ids }
     }
 
-    private suspend fun refreshed(): List<ListeningEvent> = lock.withLock {
+    private suspend fun refreshed(login: GatewayLogin): List<ListeningEvent> = lock.withLock {
         withContext(Dispatchers.IO) {
-            val user = Gateway.username.value
+            val user = login.user
             if (events == null || cachedUser != user) {
                 events = readCache(user).orEmpty()
                 cachedUser = user
@@ -178,7 +184,7 @@ object GatewayStats {
             val now = SystemClock.elapsedRealtime()
             if (fetchedAt != 0L && now - fetchedAt < REFRESH_MS) return@withContext events!!
             val known = events!!
-            val fetched = if (known.isEmpty()) fetchAll() else fetchSince(known.maxOf { it.endTime } - OVERLAP_MS)
+            val fetched = if (known.isEmpty()) fetchAll(login) else fetchSince(login, known.maxOf { it.endTime } - OVERLAP_MS)
             if (fetched != null) {
                 fetchedAt = now
                 val merged = LinkedHashMap<String, ListeningEvent>()
@@ -199,7 +205,7 @@ object GatewayStats {
      * upper bound on start time, so each page asks for everything that started no
      * later than the oldest event already seen; the overlap is dropped by id.
      */
-    private suspend fun fetchAll(): List<ListeningEvent>? {
+    private suspend fun fetchAll(login: GatewayLogin): List<ListeningEvent>? {
         val all = LinkedHashMap<String, ListeningEvent>()
         var before: Long? = null
         while (true) {
@@ -207,7 +213,7 @@ object GatewayStats {
                 add("limit" to PAGE.toString())
                 before?.let { add("endTime" to it.toString()) }
             }
-            val (page, truncated) = fetch(params) ?: return null
+            val (page, truncated) = fetch(login, params) ?: return null
             val fresh = page.filter { all.putIfAbsent(it.eventId, it) == null }
             if (!truncated || fresh.isEmpty()) break
             before = page.minOf { it.startTime }
@@ -215,11 +221,11 @@ object GatewayStats {
         return all.values.toList()
     }
 
-    private suspend fun fetchSince(since: Long): List<ListeningEvent>? =
-        fetch(listOf("startTime" to since.toString(), "limit" to PAGE.toString()))?.first
+    private suspend fun fetchSince(login: GatewayLogin, since: Long): List<ListeningEvent>? =
+        fetch(login, listOf("startTime" to since.toString(), "limit" to PAGE.toString()))?.first
 
-    private suspend fun fetch(params: List<Pair<String, String>>): Pair<List<ListeningEvent>, Boolean>? {
-        val root = Gateway.call("getListeningEvents", params)
+    private suspend fun fetch(login: GatewayLogin, params: List<Pair<String, String>>): Pair<List<ListeningEvent>, Boolean>? {
+        val root = Gateway.call("getListeningEvents", params, login = login)
             .onFailure { Log.w(TAG, "Could not fetch listening history: ${it.message}") }
             .getOrNull() ?: return null
         val payload = root["listeningEvents"]?.jsonObject ?: return emptyList<ListeningEvent>() to false

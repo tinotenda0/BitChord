@@ -121,6 +121,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // Fork: the family gateway's credentials. Its own encrypted store, opened
         // here on the main thread after AuthStore for the master-key reason below.
         com.music.bitchord.gateway.Gateway.init(this)
+        com.music.bitchord.gateway.GoogleLink.init(this)
         com.music.bitchord.data.discord.SuperProperties.init(this)
         // Opened off the main thread, alongside everything below: none of these
         // reads a setting or the session, and between them they are the slowest

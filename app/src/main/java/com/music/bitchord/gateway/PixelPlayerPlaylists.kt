@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import com.music.bitchord.data.YtMusicRepository
+import com.music.bitchord.data.innertube.Innertube
 import com.music.bitchord.data.model.PlaylistPrivacy
 import com.music.bitchord.data.model.UserPlaylist
 import kotlinx.coroutines.CoroutineScope
@@ -68,8 +69,11 @@ object PixelPlayerPlaylists {
     }
 
     private suspend fun moveAll(): State {
-        val user = Gateway.username.value
-        val listing = Gateway.call("getPlaylists").getOrThrow()
+        val login = Gateway.login() ?: error("Not signed in to the gateway")
+        val user = login.user
+        // Into the library of whoever asked, and nobody else's.
+        val acting = Innertube.identity
+        val listing = Gateway.call("getPlaylists", login = login).getOrThrow()
         val gatewayPlaylists = (listing["playlists"]?.jsonObject?.get("playlist") as? JsonArray).orEmpty()
             .map { it.jsonObject }
             .mapNotNull { obj ->
@@ -86,9 +90,10 @@ object PixelPlayerPlaylists {
         var merged = 0
         var failed = 0
         gatewayPlaylists.forEachIndexed { index, (id, name) ->
+            if (Innertube.identity != acting) error("The account was switched")
             _state.value = State.Moving(index, gatewayPlaylists.size)
             val outcome = runCatching {
-                val songs = songsOf(id)
+                val songs = songsOf(login, id)
                 val existing = library[name.trim().lowercase(Locale.ROOT)]
                 val target = if (existing != null) {
                     val present = YtMusicRepository.allSongs(existing.browseId).getOrNull()
@@ -116,8 +121,8 @@ object PixelPlayerPlaylists {
     }
 
     /** The playlist's songs as video ids, in order, once each. */
-    private suspend fun songsOf(playlistId: String): List<String> {
-        val root = Gateway.call("getPlaylist", listOf("id" to playlistId)).getOrThrow()
+    private suspend fun songsOf(login: GatewayLogin, playlistId: String): List<String> {
+        val root = Gateway.call("getPlaylist", listOf("id" to playlistId), login = login).getOrThrow()
         val entries = root["playlist"]?.jsonObject?.get("entry") as? JsonArray
         return entries.orEmpty()
             .mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull?.let(Gateway::videoId) }

@@ -1632,6 +1632,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             loadAccount()
             loadPlaylists()
         }
+        // Fork: marble follows whoever is picked here, so one sign-in does for both.
+        viewModelScope.launch {
+            combine(_googleAccounts, _activeAccountId, _activeProfileId) { _, _, _ -> }.collectLatest {
+                // A switch sets the three one after another; look once it has settled.
+                delay(200L)
+                while (true) {
+                    com.music.bitchord.gateway.GoogleLink.follow(
+                        _googleAccounts.value, _activeAccountId.value, _activeProfileId.value,
+                    )
+                    // A try that failed or was put off comes round again.
+                    delay(15 * 60_000L)
+                }
+            }
+        }
         // Resume or roll back an account switch that died mid-flight.
         recoverPendingAccountTransition()
         viewModelScope.launch {

@@ -388,7 +388,7 @@ fun TvSettingsScreen(
         SettingsSheet.LyricsSources -> TvLyricsSourcesDialog(onDismiss = { sheet = null })
         SettingsSheet.Update -> update?.let { TvUpdateDialog(update = it, onDismiss = { sheet = null }) }
         SettingsSheet.About -> TvAboutDialog(onDismiss = { sheet = null })
-        SettingsSheet.Marble -> TvGatewayDialog(onDismiss = { sheet = null })
+        SettingsSheet.Marble -> TvGatewayDialog(canUseGoogle = signedIn, onDismiss = { sheet = null })
         null -> Unit
     }
 }

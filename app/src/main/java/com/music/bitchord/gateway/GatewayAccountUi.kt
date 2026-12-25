@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,6 +55,8 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun GatewaySettingsGroup(youtubeSignedIn: Boolean, onSignIn: () -> Unit) {
     val username by Gateway.username.collectAsStateWithLifecycle()
+    val byGoogle by Gateway.byGoogle.collectAsStateWithLifecycle()
+    val google by GoogleLink.state.collectAsStateWithLifecycle()
     val move by PixelPlayerPlaylists.state.collectAsStateWithLifecycle()
     SettingsGroup(
         header = stringResource(R.string.gateway_header),
@@ -63,12 +66,33 @@ internal fun GatewaySettingsGroup(youtubeSignedIn: Boolean, onSignIn: () -> Unit
             icon = Icons.Rounded.Dns,
             title = stringResource(R.string.gateway),
             subtitle = if (username.isNotEmpty()) {
-                stringResource(R.string.gateway_signed_in_as, username)
+                stringResource(if (byGoogle) R.string.gateway_signed_in_google else R.string.gateway_signed_in_as, username)
+            } else if (youtubeSignedIn) {
+                stringResource(R.string.gateway_use_password)
             } else {
                 stringResource(R.string.gateway_tap_to_sign_in)
             },
             onClick = if (username.isEmpty()) onSignIn else null,
         )
+        if (youtubeSignedIn && !byGoogle) {
+            RowDivider()
+            val linking = username.isNotEmpty()
+            SettingsRow(
+                icon = Icons.Rounded.Link,
+                title = stringResource(if (linking) R.string.gateway_google_link else R.string.gateway_google_use),
+                subtitle = when {
+                    google.busy -> stringResource(R.string.gateway_google_busy)
+                    google.problem == GoogleLink.Problem.NOT_LINKED -> stringResource(R.string.gateway_google_not_linked)
+                    google.problem == GoogleLink.Problem.ELSEWHERE -> stringResource(R.string.gateway_google_elsewhere)
+                    google.problem == GoogleLink.Problem.REMOVED -> stringResource(R.string.gateway_google_removed)
+                    google.problem == GoogleLink.Problem.FAILED -> stringResource(R.string.gateway_google_failed)
+                    linking -> stringResource(R.string.gateway_google_link_subtitle)
+                    else -> stringResource(R.string.gateway_google_use_subtitle)
+                },
+                enabled = !google.busy,
+                onClick = { GoogleLink.signInNow(confirmed = linking) },
+            )
+        }
         if (username.isNotEmpty()) {
             RowDivider()
             SettingsRow(
@@ -107,7 +131,8 @@ private fun SpotifyImportRow() {
     val context = LocalContext.current
     val state by SpotifyImport.state.collectAsStateWithLifecycle()
     val imported by SpotifyImport.imported.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { SpotifyImport.refreshImported() }
+    val user by Gateway.username.collectAsStateWithLifecycle()
+    LaunchedEffect(user) { SpotifyImport.refreshImported() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { SpotifyImport.start(context, it) }
     }
