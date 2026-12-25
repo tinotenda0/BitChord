@@ -225,6 +225,9 @@ object TvSettings {
         return !stored.isNullOrBlank()
     }
 
+    /** Forgets the PINs of one account's profiles, leaving everyone else's locks on. */
+    fun wipePins(profileIds: Collection<String>) = profileIds.forEach { setProfilePin(it, null) }
+
     fun wipeAllPins() {
         if (!this::prefs.isInitialized) return
         save {

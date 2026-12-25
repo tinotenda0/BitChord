@@ -254,4 +254,16 @@ class FakeSharedPreferences : SharedPreferences {
             clear = false
         }
     }
+
+    @Test
+    fun signingOneAccountOutKeepsTheOthersLocked() {
+        TvSettings.setProfilePin("mine", "1234")
+        TvSettings.setProfilePin("theirs", "5678")
+
+        TvSettings.wipePins(listOf("theirs", "default:theirs"))
+
+        assertTrue(TvSettings.isProfileLocked("mine"))
+        assertTrue(TvSettings.verifyProfilePin("mine", "1234"))
+        assertFalse(TvSettings.isProfileLocked("theirs"))
+    }
 }

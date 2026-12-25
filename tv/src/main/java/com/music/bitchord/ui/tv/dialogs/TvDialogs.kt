@@ -169,11 +169,18 @@ fun TvAccountDialog(
                     viewModel.selectProfile(account.accountId, profile.profileId, profile)
                     onDismiss()
                 },
+                onAddAccount = {
+                    mode = if (allowPhoneSignIn) AccountDialogMode.SignInChoose else AccountDialogMode.SignInTv
+                },
                 onRemoveAccount = { account ->
-                    TvSettings.wipeAllPins()
+                    // Fork: several people share the TV, so only this one's locks go.
+                    TvSettings.wipePins(account.pinProfileIds())
                     viewModel.removeAccount(account.accountId)
                     onSignOut()
-                    onDismiss()
+                    // Whoever the TV falls back to may be locked: stay on the
+                    // picker, which asks for their PIN, rather than walk in.
+                    val next = viewModel.activeProfileId.value
+                    if (next == null || !TvSettings.isProfileLocked(next)) onDismiss()
                 },
                 onDismiss = onDismiss,
             )
@@ -220,6 +227,7 @@ private fun TvProfileSwitcher(
     activeAccountId: String?,
     activeProfileId: String?,
     onSelectProfile: (GoogleAccountSession, YouTubeProfile) -> Unit,
+    onAddAccount: () -> Unit,
     onRemoveAccount: (GoogleAccountSession) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -408,7 +416,6 @@ private fun TvProfileSwitcher(
                                     .tvInitialFocus(enabled = index == 0)
                                     .focusProperties {
                                         if (index == 0) left = FocusRequester.Cancel
-                                        if (index == allProfiles.lastIndex) right = FocusRequester.Cancel
                                     },
                                 onClick = {
                                     if (TvSettings.isProfileLocked(profile.profileId)) {
@@ -424,7 +431,6 @@ private fun TvProfileSwitcher(
                                 visible = itemFocused,
                                 modifier = Modifier.focusProperties {
                                     if (index == 0) left = FocusRequester.Cancel
-                                    if (index == allProfiles.lastIndex) right = FocusRequester.Cancel
                                 },
                                 onClick = {
                                     if (TvSettings.isProfileLocked(profile.profileId)) {
@@ -435,6 +441,24 @@ private fun TvProfileSwitcher(
                                     }
                                 },
                             )
+                        }
+                    }
+
+                    // Fork: upstream dropped this card in October; here a TV holds
+                    // the whole household, and marble follows the chosen profile.
+                    item(key = "add_account") {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            TvAddAccountCard(
+                                onClick = onAddAccount,
+                                modifier = Modifier
+                                    .tvInitialFocus(enabled = allProfiles.isEmpty())
+                                    .focusProperties { right = FocusRequester.Cancel },
+                            )
+                            // As tall as the settings button under the others.
+                            Spacer(modifier = Modifier.height(38.dp))
                         }
                     }
                 }
@@ -532,6 +556,63 @@ private fun TvProfileCard(
         }
     }
 }
+
+@Composable
+private fun TvAddAccountCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+
+    Column(
+        modifier = modifier
+            .width(170.dp)
+            .height(210.dp)
+            .tvLift(interaction, RoundedCornerShape(20.dp), focusedScale = 1.08f, elevation = 20.dp)
+            .tvPlatter(interaction, resting = TvGlass.Fill, focused = TvGlass.Platter)
+            .tvClick(interaction, onClick = onClick)
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .background(TvGlass.Placeholder),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                tint = if (focused) TvGlass.OnPlatterSecondary else TvGlass.TextSecondary,
+                modifier = Modifier.size(44.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Text(
+            text = "Add Account",
+            style = TvType.CardTitle.copy(fontWeight = FontWeight.Bold),
+            color = if (focused) TvGlass.OnPlatter else TvGlass.TextPrimary,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+            text = "Sign in with Google",
+            style = TvType.Caption,
+            color = if (focused) TvGlass.OnPlatterSecondary else TvGlass.TextSecondary,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** Every id a PIN for this account may be stored under, as [TvProfileSwitcher] names them. */
+private fun GoogleAccountSession.pinProfileIds(): List<String> =
+    profiles.map { it.profileId } + "default:$accountId"
 
 @Composable
 private fun TvProfileSettingsButton(
@@ -647,7 +728,6 @@ private fun TvAccountSettingsDialog(
                 onPinEntered = { entered ->
                     val correct = TvSettings.verifyProfilePin(profile.profileId, entered)
                     if (correct) {
-                        TvSettings.wipeAllPins()
                         pinMode = null
                         pinError = null
                         onSignOut()
@@ -706,7 +786,6 @@ private fun TvAccountSettingsDialog(
                                     pinError = null
                                     pinMode = PinMode.SignOut
                                 } else {
-                                    TvSettings.wipeAllPins()
                                     onSignOut()
                                     onDismiss()
                                 }
