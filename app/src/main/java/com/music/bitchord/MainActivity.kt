@@ -5983,6 +5983,7 @@ private fun BitChordApp(
                         } else null,
                         captureRequest = captureRequest,
                         onPageReady = { pageReady = it },
+                        onBrowserGone = { webSession = null },
                         onCaptureUnavailable = {
                             confirmingProfile = false
                             captureFailed = true

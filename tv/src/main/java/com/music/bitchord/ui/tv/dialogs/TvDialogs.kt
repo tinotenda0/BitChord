@@ -53,6 +53,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -1164,6 +1165,13 @@ private fun TvStep(number: Int, text: String) {
 @Composable
 private fun TvGoogleSignIn(viewModel: MainViewModel, onBack: () -> Unit, onSignedIn: () -> Unit) {
     var capture by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    // The page finished loading while an earlier reading of it was being checked.
+    var readAgain by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    // Raised to throw a dead browser away and start again with a new one.
+    var attempt by remember { mutableIntStateOf(0) }
     // Google's page owns the D-pad while one of its fields has focus, so Up can't
     // be counted on to reach the buttons above it. Back does: the first press
     // comes up to Done / Cancel, a second leaves sign-in.
@@ -1194,7 +1202,10 @@ private fun TvGoogleSignIn(viewModel: MainViewModel, onBack: () -> Unit, onSigne
                         color = TvGlass.TextPrimary,
                     )
                     Text(
-                        text = "Press Back for Done or Cancel",
+                        text = when {
+                            saving -> "Signing in…"
+                            else -> problem ?: "Press Back for Done or Cancel"
+                        },
                         style = TvType.Caption,
                         color = TvGlass.TextTertiary,
                     )
@@ -1208,17 +1219,51 @@ private fun TvGoogleSignIn(viewModel: MainViewModel, onBack: () -> Unit, onSigne
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                com.music.bitchord.auth.YtMusicLoginScreen(
-                    mode = WebSessionMode.SIGN_IN,
-                    configureWebView = ::configureTvSignInWebView,
-                    captureRequest = capture,
-                    onPageReady = { ready -> if (ready) capture++ },
-                    onCaptured = { session ->
-                        viewModel.onWebSession(session, WebSessionMode.SIGN_IN) { success ->
-                            if (success) onSignedIn()
-                        }
-                    },
-                )
+                key(attempt) {
+                    com.music.bitchord.auth.YtMusicLoginScreen(
+                        mode = WebSessionMode.SIGN_IN,
+                        configureWebView = ::configureTvSignInWebView,
+                        captureRequest = capture,
+                        onPageReady = { ready -> if (ready) capture++ },
+                        onMusicPageVisible = { capture++ },
+                        onLoading = { loading = it },
+                        onBrowserGone = {
+                            // Once more is worth a try; past that it would only loop.
+                            if (attempt > 0) {
+                                onBack()
+                            } else {
+                                capture = 0
+                                saving = false
+                                readAgain = false
+                                loading = true
+                                problem = "The sign-in page stopped and was reopened."
+                                attempt++
+                            }
+                        },
+                        onCaptured = { session ->
+                            // The page is read more than once as it loads.
+                            if (saving) {
+                                readAgain = true
+                            } else {
+                                saving = true
+                                readAgain = false
+                                viewModel.onWebSession(session, WebSessionMode.SIGN_IN) { success ->
+                                    saving = false
+                                    if (success) {
+                                        onSignedIn()
+                                    } else if (readAgain) {
+                                        capture++
+                                    } else {
+                                        problem = "Couldn't sign in. Press Back, then Done to try again."
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+                if (loading || saving) {
+                    TvActivityIndicator(modifier = Modifier.align(Alignment.Center))
+                }
             }
         }
     }

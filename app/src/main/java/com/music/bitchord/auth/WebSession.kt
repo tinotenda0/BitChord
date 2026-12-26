@@ -94,14 +94,25 @@ object BrowserSession {
      * browsers, and signing out of YouTube Music is not a reason to sign out of
      * those. There is no per-domain removal in the API, so each cookie is
      * overwritten with an expired one of the same name.
+     *
+     * `Secure` is not optional: a browser refuses any write to a `__Secure-` or
+     * `__Host-` cookie without it, the expiring kind included. Those are the
+     * cookies Google recognises a login by, so leaving it off cleared the rest
+     * and let the next sign-in straight back in as the last account.
+     *
+     * @param onCleared runs once every cookie is gone, for a caller about to load
+     *   a page. The writes are queued rather than waited for: there are hundreds
+     *   of them, and one by one they hold up the screen on a slow television.
+     *   Needs a thread with a Looper.
      */
-    fun clearGoogleCookies() {
+    fun clearGoogleCookies(onCleared: (() -> Unit)? = null) {
         // Best effort throughout. CookieManager needs a WebView provider, and
         // on a device that is mid-update or has none there isn't one — which is
         // a reason for the next sign-in to be less convenient, not a reason for
         // signing out to crash.
         val manager = runCatching { CookieManager.getInstance() }.getOrElse {
             Log.w("BitChord", "no cookie manager to clear: ${it.message}")
+            onCleared?.invoke()
             return
         }
         var cleared = 0
@@ -114,12 +125,11 @@ object BrowserSession {
                 // Both the host-only and the domain-wide form: a cookie set on
                 // `.google.com` is not removed by expiring it on the host, and
                 // which of the two a given cookie used is not recorded here.
-                val expired = "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0"
-                manager.setCookie(origin, "$expired; Path=/")
-                manager.setCookie(origin, "$expired; Path=/; Domain=$host")
-                manager.setCookie(origin, "$expired; Path=/; Domain=.$host")
-                manager.setCookie(origin, "$expired; Path=/accounts")
-                manager.setCookie(origin, "$expired; Path=/ServiceLogin")
+                val expired = "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Secure"
+                manager.setCookie(origin, "$expired; Path=/", null)
+                manager.setCookie(origin, "$expired; Path=/; Domain=$host", null)
+                manager.setCookie(origin, "$expired; Path=/accounts", null)
+                manager.setCookie(origin, "$expired; Path=/ServiceLogin", null)
                 cleared++
             }
         }
@@ -129,12 +139,17 @@ object BrowserSession {
             manager.flush()
         }
         Log.d("BitChord", "cleared $cleared browser cookies for Google")
+        // Writes are applied in order, so this one landing means the rest have.
+        if (onCleared != null) {
+            manager.setCookie("https://music.youtube.com", "bitchord_cleared=; Max-Age=0; Path=/; Secure") { onCleared() }
+        }
     }
 
     private val GOOGLE_ORIGINS = listOf(
         "https://music.youtube.com",
         "https://www.youtube.com",
         "https://youtube.com",
+        "https://accounts.youtube.com",
         "https://accounts.google.com",
         "https://www.google.com",
         "https://google.com",

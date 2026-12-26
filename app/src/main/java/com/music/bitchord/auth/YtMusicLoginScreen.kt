@@ -1,7 +1,9 @@
 package com.music.bitchord.auth
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
@@ -71,6 +73,16 @@ fun YtMusicLoginScreen(
     onCaptureUnavailable: () -> Unit = {},
     /** True once a signed-in YouTube Music page is available for confirmation. */
     onPageReady: (Boolean) -> Unit = {},
+    /**
+     * YouTube Music has started to show, well before it finishes loading. Its
+     * identity is usually readable by now, for a host that takes the session
+     * without asking and shouldn't wait out the whole page.
+     */
+    onMusicPageVisible: () -> Unit = {},
+    /** True while a page is on its way and there may be nothing to look at yet. */
+    onLoading: (Boolean) -> Unit = {},
+    /** The browser's own process died (low memory, usually); this screen is of no more use. */
+    onBrowserGone: () -> Unit = {},
     /** For a host that needs the WebView set up differently — the TV app, for its remote. */
     configureWebView: (WebView) -> Unit = {},
 ) {
@@ -78,6 +90,10 @@ fun YtMusicLoginScreen(
     val currentOnCaptured by rememberUpdatedState(onCaptured)
     val currentOnUnavailable by rememberUpdatedState(onCaptureUnavailable)
     val currentOnPageReady by rememberUpdatedState(onPageReady)
+
+    val currentOnMusicPageVisible by rememberUpdatedState(onMusicPageVisible)
+    val currentOnLoading by rememberUpdatedState(onLoading)
+    val currentOnBrowserGone by rememberUpdatedState(onBrowserGone)
 
     LaunchedEffect(captureRequest) {
         if (captureRequest == 0) return@LaunchedEffect
@@ -89,12 +105,11 @@ fun YtMusicLoginScreen(
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { context ->
-            if (mode == WebSessionMode.SIGN_IN) {
-                BrowserSession.clearGoogleCookies()
-            } else initialCookie?.let(BrowserSession::installGoogleCookies)
+            if (mode != WebSessionMode.SIGN_IN) initialCookie?.let(BrowserSession::installGoogleCookies)
             WebView(context).apply {
                 if (mode == WebSessionMode.SIGN_IN) {
-                    clearCache(true)
+                    // The cache stays: it holds Google's scripts, not who is
+                    // signed in, and fetching them again is slow on a TV.
                     clearHistory()
                     clearFormData()
                 }
@@ -104,7 +119,25 @@ fun YtMusicLoginScreen(
                 configureWebView(this)
 
                 webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                        currentOnLoading(true)
+                    }
+
+                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                        currentOnLoading(false)
+                        if (url?.startsWith(MUSIC_ORIGIN) == true) currentOnMusicPageVisible()
+                    }
+
+                    // Left unhandled, Android takes the whole app down with it.
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        Log.w(TAG, "sign-in browser died, crashed=${detail.didCrash()}")
+                        webView = null
+                        currentOnBrowserGone()
+                        return true
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        currentOnLoading(false)
                         // Reaching the Music origin only enables confirmation.
                         // A multi-channel login can still be waiting for the
                         // listener to choose an identity on this very page.
@@ -115,8 +148,19 @@ fun YtMusicLoginScreen(
                 }
 
                 webView = this
-                loadUrl(if (mode == WebSessionMode.SIGN_IN) LOGIN_URL else "$MUSIC_ORIGIN/")
+                if (mode == WebSessionMode.SIGN_IN) {
+                    // Not before the last login is gone, or Google signs it in again.
+                    BrowserSession.clearGoogleCookies { if (webView === this) loadUrl(LOGIN_URL) }
+                } else {
+                    loadUrl("$MUSIC_ORIGIN/")
+                }
             }
+        },
+        // Otherwise YouTube Music keeps running, unseen, after the screen closes.
+        onRelease = { view ->
+            webView = null
+            view.stopLoading()
+            view.destroy()
         },
     )
 }
