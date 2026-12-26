@@ -44,6 +44,8 @@ import kotlin.math.roundToInt
 @UnstableApi
 class PartyRemotePlayer(
     private val scope: CoroutineScope,
+    /** Whether music started from here should come out of here: true in a car. */
+    private val playsHere: () -> Boolean = { false },
     looper: Looper = Looper.getMainLooper(),
 ) : SimpleBasePlayer(looper) {
 
@@ -190,8 +192,18 @@ class PartyRemotePlayer(
     // -------------------------------------------------------------- commands --
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady) ListenTogether.play() else ListenTogether.pause()
+        if (playWhenReady) {
+            ListenTogether.play()
+            if (playsHere()) bringHere()
+        } else {
+            ListenTogether.pause()
+        }
         return awaitParty()
+    }
+
+    /** Moves playback to this device. Sent after what to play, so that is what moves. */
+    private fun bringHere() {
+        ListenTogether.state.value.you?.memberId?.let(ListenTogether::transfer)
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
@@ -230,7 +242,9 @@ class PartyRemotePlayer(
         ListenTogether.setQueue(queue, 0)
         // Starting is the caller's next command (setMediaItems, prepare, play),
         // so this keeps the party as it is rather than guessing.
-        ListenTogether.setTrack(queue[0], position, isPlaying = ListenTogether.state.value.playback.isPlaying)
+        val here = playsHere()
+        ListenTogether.setTrack(queue[0], position, isPlaying = here || ListenTogether.state.value.playback.isPlaying)
+        if (here) bringHere()
         return awaitParty()
     }
 

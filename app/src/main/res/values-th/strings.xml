@@ -851,6 +851,7 @@
     <string name="listen_together_host_only_notice">เฉพาะโฮสต์เท่านั้นที่ควบคุมเพลงได้</string>
     <string name="listen_together_leave">ออกจากปาร์ตี้</string>
     <string name="auto_party_leave_confirm">แตะอีกครั้งเพื่อออก</string>
+    <string name="auto_connect_play_here">เล่นที่นี่</string>
     <string name="auto_local_permission_title">อนุญาตให้เข้าถึงเพลงในโทรศัพท์</string>
     <string name="auto_local_permission_subtitle">เปิด BitChord ในโทรศัพท์เพื่ออนุญาต</string>
     <string name="auto_party_ended">ปาร์ตี้จบแล้ว</string>

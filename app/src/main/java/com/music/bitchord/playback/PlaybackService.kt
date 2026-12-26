@@ -186,6 +186,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
@@ -250,6 +251,7 @@ const val ACTION_START_STATION = "com.music.bitchord.action.START_STATION"
 /** The car's Listen Together controls: start a party here, or leave the one this phone is in. */
 const val ACTION_PARTY_START = "com.music.bitchord.action.PARTY_START"
 const val ACTION_PARTY_LEAVE = "com.music.bitchord.action.PARTY_LEAVE"
+const val ACTION_CONNECT_PLAY_HERE = "com.music.bitchord.action.CONNECT_PLAY_HERE"
 const val ACTION_REVERT_TO_ORIGINAL = "com.music.bitchord.action.REVERT_TO_ORIGINAL"
 const val ACTION_SWAP_TO_VERSION = "com.music.bitchord.action.SWAP_TO_VERSION"
 
@@ -1124,6 +1126,7 @@ class PlaybackService : MediaLibraryService() {
     private val startStationCommand = SessionCommand(ACTION_START_STATION, Bundle.EMPTY)
     private val partyStartCommand = SessionCommand(ACTION_PARTY_START, Bundle.EMPTY)
     private val partyLeaveCommand = SessionCommand(ACTION_PARTY_LEAVE, Bundle.EMPTY)
+    private val connectPlayHereCommand = SessionCommand(ACTION_CONNECT_PLAY_HERE, Bundle.EMPTY)
     private val revertToOriginalCommand = SessionCommand(ACTION_REVERT_TO_ORIGINAL, Bundle.EMPTY)
     private val swapToVersionCommand = SessionCommand(ACTION_SWAP_TO_VERSION, Bundle.EMPTY)
     private val beginRadioQueueCommand = SessionCommand(ACTION_BEGIN_RADIO_QUEUE, Bundle.EMPTY)
@@ -2392,7 +2395,24 @@ class PlaybackService : MediaLibraryService() {
                         AudioRouting.kindOf(it.type) == AudioRouting.Kind.WIRED
                 } == true
             },
+            appVisible = {
+                androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
+                    .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            },
         ).also { it.start() }
+        // Fork: getting in the car brings paused playback to the car. Without it the
+        // first press of play started a tablet at home. Once per drive, and only at
+        // the start of it, so music playing somewhere else is left to play there.
+        scope.launch {
+            combine(carConnected, ListenTogether.state) { car, party ->
+                if (!car) null else party.isConnect && party.live
+            }.distinctUntilChanged().collect { ready ->
+                if (ready == null) broughtToCar = false
+                if (ready != true || broughtToCar) return@collect
+                broughtToCar = true
+                if (!ListenTogether.state.value.playback.isPlaying) playOnThisDevice(start = false)
+            }
+        }
         connectVolume = ConnectVolume(this, scope).also { it.start() }
         // Fork: the widget redraws once a cover it was missing is found.
         scope.launch {
@@ -2557,7 +2577,12 @@ class PlaybackService : MediaLibraryService() {
         crossfade,
         onUserIntent = { invalidateQueueUndo(); partySync?.onLocalIntent() },
         onQueueUndoRouteChanged = { queueUndoRouteRevision++; invalidateQueueUndo() },
-        onManualPlaybackState = { playing -> manuallyPaused = !playing },
+        onManualPlaybackState = { playing ->
+            manuallyPaused = !playing
+            // Only a controller (the app, the car, a headset) is a person; the service
+            // pausing the session itself, as when Android refuses a start, has none.
+            if (!playing && mediaSession?.controllerForCurrentRequest != null) partySync?.onUserPaused()
+        },
         deferPlayToParty = { partySync?.shouldDeferPlay() == true },
         lockedTransport = { playing -> partySync?.onLockedTransport(playing) == true },
         cast = speakers,
@@ -2604,7 +2629,7 @@ class PlaybackService : MediaLibraryService() {
                     val session = mediaSession ?: return@collect
                     if (remote && remotePlayer == null) {
                         player?.pause()
-                        val stand = PartyRemotePlayer(scope)
+                        val stand = PartyRemotePlayer(scope, playsHere = { inCar && ListenTogether.state.value.isConnect })
                         remotePlayer = stand
                         session.player = stand
                         // Fork: the phone's own scrubber reads this facade for its position; while
@@ -2902,6 +2927,16 @@ class PlaybackService : MediaLibraryService() {
                 .setDisplayName(getString(if (armed) R.string.auto_party_leave_confirm else R.string.listen_together_leave))
                 .build()
         }
+        // Another of the account's devices has the music: the one button that matters is
+        // the one that brings it here. Radio would act on this phone's own silent player.
+        if (ListenTogether.state.value.let { it.isConnect && it.isRemote }) {
+            return notificationButtons(forCar = true) + CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setCustomIconResId(R.drawable.ic_auto_play_here)
+                .setSessionCommand(connectPlayHereCommand)
+                .setSlots(CommandButton.SLOT_OVERFLOW)
+                .setDisplayName(getString(R.string.auto_connect_play_here))
+                .build()
+        }
         val current = player?.currentMediaItem?.toSong()
         val station = current
             ?.takeIf { it.canStartStation() }
@@ -2935,6 +2970,19 @@ class PlaybackService : MediaLibraryService() {
      * connecting, and its controller is dropped after five idle minutes mid-drive.
      */
     @Volatile private var inCar = false
+    private val carConnected = MutableStateFlow(false)
+
+    /** Whether this drive has had its one look at where the music is. */
+    private var broughtToCar = false
+
+    /** Moves Connect playback from the device it is on to this one. */
+    private fun playOnThisDevice(start: Boolean) {
+        val party = ListenTogether.state.value
+        if (!party.isConnect || !party.isRemote) return
+        val me = party.you?.memberId ?: return
+        if (start && !party.playback.isPlaying) ListenTogether.play()
+        ListenTogether.transfer(me)
+    }
 
     private val carConnectionReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = refreshCarConnection()
@@ -2966,6 +3014,7 @@ class PlaybackService : MediaLibraryService() {
             withContext(Dispatchers.Main) {
                 if (connected == inCar) return@withContext
                 inCar = connected
+                carConnected.value = connected
                 // The car's buttons, and the plain artist line in place of lyrics; see updateLyricSubtitle.
                 refreshCustomLayouts()
                 updateLyricSubtitle()
@@ -10842,6 +10891,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(startStationCommand)
                 .add(partyStartCommand)
                 .add(partyLeaveCommand)
+                .add(connectPlayHereCommand)
                 .add(revertToOriginalCommand)
                 .add(swapToVersionCommand)
                 .add(beginRadioQueueCommand)
@@ -10916,6 +10966,7 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_START_STATION -> startStationFromSession()
                 ACTION_PARTY_START -> startPartyFromCar()
                 ACTION_PARTY_LEAVE -> leavePartyFromCar()
+                ACTION_CONNECT_PLAY_HERE -> playOnThisDevice(start = true)
                 ACTION_REVERT_TO_ORIGINAL -> revertCurrentToOriginal()
                 ACTION_SWAP_TO_VERSION -> swapCurrentToVersion(args)
                 ACTION_BEGIN_RADIO_QUEUE -> beginRadioQueue()

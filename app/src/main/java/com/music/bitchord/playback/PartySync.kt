@@ -92,6 +92,8 @@ class PartySync(
     private val player: () -> Player?,
     /** Whether headphones (wired or Bluetooth) are among the outputs right now. */
     private val headphonesConnected: () -> Boolean = { false },
+    /** Whether the app is on screen, where Android lets it start music whenever it likes. */
+    private val appVisible: () -> Boolean = { true },
 ) {
 
     private val jobs = mutableListOf<Job>()
@@ -207,6 +209,21 @@ class PartySync(
     private var outputStartedAtMs = 0L
     /** A song put on this output by the party (a handover, a remote's pick) still to be started. */
     private var startPending = false
+        set(value) {
+            if (value && !field) startPendingAtMs = SystemClock.elapsedRealtime()
+            field = value
+        }
+    private var startPendingAtMs = 0L
+
+    /** Whether this device was driving another one until now: being the output next is a handover. */
+    private var cameFromRemote = false
+
+    /** This device pressed play while it was not the output, and has asked to be. See [publish]. */
+    private var claimedAtMs = 0L
+
+    /** When another device last started the music here, and until when a refused start is being handed back. */
+    private var partyStartAtMs = 0L
+    private var refusedUntilMs = 0L
 
     /** The party last heard from, and whether it has gone quiet since. See [reconcile]. */
     private var heardFrom: String? = null
@@ -362,6 +379,7 @@ class PartySync(
         if (party.isConnect && !party.isRemote && party.you?.memberId != null &&
             party.output?.memberId == party.you?.memberId
         ) {
+            if (startWasRefused(reason) && handBack()) return
             onOutputStopped(reason)
             return
         }
@@ -548,6 +566,8 @@ class PartySync(
             // music; a stale "already the output" would leave this paused.
             wasOutput = false
             startPending = false
+            cameFromRemote = true
+            claimedAtMs = 0L
             return
         }
         // Handed playback, which is a request to play here: nothing left over
@@ -792,6 +812,7 @@ class PartySync(
         val isOutput = me != null && party.output?.memberId == me
         if (!isOutput) {
             wasOutput = false
+            cameFromRemote = false
             return
         }
         if (focusLost) return
@@ -808,6 +829,13 @@ class PartySync(
             seenControl = party.lastControl()
             seenQueueSeq = party.queue.seq
             outOfTouch = false
+            val handedOver = cameFromRemote
+            cameFromRemote = false
+            // Play was pressed here: what this device plays is already on its way
+            // to the party, and the party's old song is not to be loaded over it.
+            val claimed = claimedAtMs != 0L && SystemClock.elapsedRealtime() - claimedAtMs < CLAIM_MS
+            claimedAtMs = 0L
+            if (claimed) return
             val track = target.track
             when {
                 // An empty party (a fresh one, or one the server lost on a
@@ -817,14 +845,19 @@ class PartySync(
                 // a handover. It goes stale whenever the app stops before a report
                 // lands (a car on mobile data), and loading it put the same old song
                 // on at the start of every drive. What this device restored is newer.
-                exo.currentMediaItem != null &&
+                // Not when it was a remote until now: then "its own" last word was
+                // a button pressed for the other device, and this is a handover.
+                !handedOver && exo.currentMediaItem != null &&
                     (target.updatedBy == null || target.updatedBy == me) -> onLocalIntent()
                 // Handed playback: take the party's song from where it is.
                 exo.currentMediaItem?.mediaId != track.videoId -> {
                     startPending = target.isPlaying
                     load(party)
                 }
-                target.isPlaying && !exo.playWhenReady -> startPending = true
+                else -> {
+                    if (handedOver) reconcileQueue(party, exo)
+                    if (target.isPlaying && !exo.playWhenReady) startPending = true
+                }
             }
             if (startPending) startWhenLoaded(party, exo)
             return
@@ -895,6 +928,60 @@ class PartySync(
         onLocalIntent()
     }
 
+    /**
+     * Starts the music because another device asked for it, and notices if
+     * Android won't have it: an app in the background that has not played for a
+     * while may not start on its own. That used to go to the party as this
+     * device's own pause, so pressing play on the phone did nothing at all.
+     */
+    private fun startForParty(exo: Player) {
+        val startedAt = SystemClock.elapsedRealtime()
+        partyStartAtMs = startedAt
+        exo.play()
+        scope.launch {
+            delay(REFUSED_START_CHECK_MS)
+            // Refused without the player ever reporting a change.
+            if (partyStartAtMs != startedAt || player()?.playWhenReady != false || appVisible()) return@launch
+            if (handBack()) return@launch
+            // Nobody to give it to: then it is paused, and the party says so.
+            partyStartAtMs = 0L
+            startPending = false
+            onLocalIntent()
+        }
+    }
+
+    /**
+     * Somebody pressed pause on this device: not a refused start, however soon
+     * after one, and a start still on its way is called off.
+     */
+    fun onUserPaused() {
+        partyStartAtMs = 0L
+        if (!startPending) return
+        startPending = false
+        startJob?.cancel()
+        // The player was not going yet, so it has no change to report itself.
+        onLocalIntent()
+    }
+
+    private fun startWasRefused(reason: Int): Boolean =
+        SystemClock.elapsedRealtime() - partyStartAtMs < REFUSED_START_MS && !appVisible() &&
+            (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+
+    /** Gives playback to the device that asked for it. False when there is none to give it to. */
+    private fun handBack(): Boolean {
+        val party = ListenTogether.state.value
+        if (!party.isConnect) return false
+        val to = refusedStartGoesTo(party) ?: return false
+        TrackLog.i("BitChord", "party: Android refused to start the music here; giving it back to the device that asked")
+        partyStartAtMs = 0L
+        startPending = false
+        publishJob?.cancel()
+        refusedUntilMs = SystemClock.elapsedRealtime() + REFUSED_START_MS
+        ListenTogether.transfer(to)
+        return true
+    }
+
     /** What another device asked this one, the output, to do: change song, pause, resume, seek. */
     private fun applyRemoteCommand(party: ListenTogether.State, exo: Player) {
         val target = party.playback
@@ -907,13 +994,14 @@ class PartySync(
             return
         }
         if (!target.isPlaying) {
+            partyStartAtMs = 0L
             if (exo.playWhenReady) exo.pause()
             if (abs(exo.currentPosition - target.positionMs) > REMOTE_SEEK_MS) exo.seekTo(target.positionMs)
             return
         }
         val want = ListenTogether.partyPositionMs()
         if (want != null && abs(exo.currentPosition - want) > REMOTE_SEEK_MS) exo.seekTo(want)
-        if (!exo.playWhenReady) exo.play()
+        if (!exo.playWhenReady) startForParty(exo)
     }
 
     /**
@@ -947,7 +1035,7 @@ class PartySync(
         }
         ListenTogether.partyPositionMs()?.let(exo::seekTo)
         outputStartedAtMs = SystemClock.elapsedRealtime()
-        exo.play()
+        startForParty(exo)
         startPending = false
     }
 
@@ -1021,7 +1109,7 @@ class PartySync(
                 party.clockSynced &&
                 ListenTogether.msUntilStart() <= 0L
             ) {
-                exo.play()
+                if (party.isConnect) startForParty(exo) else exo.play()
             }
             reconcile()
         }
@@ -1044,12 +1132,36 @@ class PartySync(
         }
         val exo = player() ?: return
         val song = exo.currentMediaItem?.toSong() ?: return
+        val now = SystemClock.elapsedRealtime()
+        // On its way to another device, whose music this silence is not a pause of.
+        if (now < refusedUntilMs && !exo.playWhenReady) return
+        val starting = party.isConnect && startPending && party.playback.isPlaying
+        // A song another device just picked is still loading: the player holds the
+        // one before it, and saying so would undo the pick. Said once it is here.
+        if (starting && song.videoId != party.playback.track?.videoId && now - startPendingAtMs < LOAD_WAIT_MS) {
+            publishJob = scope.launch {
+                delay(LOAD_RETRY_MS)
+                publish()
+            }
+            return
+        }
+        // What the user asked for, which during a deferred resume is not what
+        // the player is doing yet — that is the whole point of the deferral.
+        // Likewise a start another device asked for: AutoPlay filling the queue
+        // in that moment told the party "paused", and the music never began.
+        val wantsPlaying = deferredPlayPending || exo.playWhenReady ||
+            (starting && song.videoId == party.playback.track?.videoId)
+        if (!mayPublishConnect(party, wantsPlaying)) {
+            reconcileQuietUntilMs = 0L
+            return
+        }
         // Connect: pressing play here, while this device is not the one playing
         // (that device is away, or there is none), makes it the one. Sent ahead
         // of the state it is about, on the one ordered socket, so the party takes
         // this device's song as the output's.
         val me = party.you?.memberId
         if (party.isConnect && me != null && party.output?.memberId != me) {
+            claimedAtMs = SystemClock.elapsedRealtime()
             ListenTogether.transfer(me)
             seenControl = null
         }
@@ -1064,9 +1176,6 @@ class PartySync(
         if (song.isDeviceFile()) return
         val track = song.toPartyTrack(exo.duration)
         val position = exo.currentPosition.coerceAtLeast(0L)
-        // What the user asked for, which during a deferred resume is not what
-        // the player is doing yet — that is the whole point of the deferral.
-        val wantsPlaying = deferredPlayPending || exo.playWhenReady
         val basePlayback = party.playback.seq
         val baseQueue = party.queue.seq
         var playbackControls = 0
@@ -1351,6 +1460,17 @@ class PartySync(
 
     private companion object {
         const val TAG = "PartySync"
+
+        /** A stop this soon after another device started the music is Android refusing, not a person. */
+        const val REFUSED_START_MS = 3_000L
+        const val REFUSED_START_CHECK_MS = 1_500L
+
+        /** How long the party may take to make this device the output after it asked. */
+        const val CLAIM_MS = 10_000L
+
+        /** How long to wait for a song another device picked before reporting this player as it is. */
+        const val LOAD_WAIT_MS = 6_000L
+        const val LOAD_RETRY_MS = 500L
 
         /**
          * How often the playhead is checked against the party's.

@@ -425,3 +425,42 @@ func TestVolumeIsTheOutputsToShare(t *testing.T) {
 		t.Errorf("the request count must carry on across a transfer")
 	}
 }
+
+func TestADeviceArrivingWithMusicPlayingKeepsIt(t *testing.T) {
+	// A phone already playing in a car signs in while the tablet at home is the
+	// paused output.
+	p := connectParty(t)
+	tablet := play(t, p, "tablet001", "prod")
+	p.Playback.SetTrack(&tablet.MemberId, &Track{VideoId: "old"}, 0, false, nil, nil)
+	phone := play(t, p, "phone0001", "prod")
+	if !phone.IsHost || phone.IsRemote() || !tablet.IsRemote() || p.ClockMember() != phone {
+		t.Fatalf("music already playing must not be stopped for a paused output")
+	}
+	if p.Playback.UpdatedBy == nil || *p.Playback.UpdatedBy != phone.MemberId {
+		t.Errorf("the phone must not be handed the tablet's song")
+	}
+	// The tablet reconnecting, idle, changes nothing.
+	if back := join(t, p, "tablet001", "prod"); !back.IsRemote() || !phone.IsHost {
+		t.Fatalf("an idle device must not take the music back")
+	}
+}
+
+func TestAnOutputThatPlayedOnWhileAwayKeepsItsSong(t *testing.T) {
+	p := connectParty(t)
+	phone := play(t, p, "phone0001", "prod")
+	tablet := join(t, p, "tablet001", "prod")
+	p.Playback.SetTrack(&tablet.MemberId, &Track{VideoId: "old"}, 0, false, nil, nil)
+	back := play(t, p, "phone0001", "prod")
+	if !back.IsHost || p.Playback.UpdatedBy == nil || *p.Playback.UpdatedBy != phone.MemberId {
+		t.Fatalf("an output still playing must not be handed the paused song")
+	}
+}
+
+func TestAPlayingOutputIsNotTakenByAnArrival(t *testing.T) {
+	p := connectParty(t)
+	phone := play(t, p, "phone0001", "prod")
+	p.Playback.SetTrack(&phone.MemberId, &Track{VideoId: "song"}, 0, true, nil, nil)
+	if tablet := play(t, p, "tablet001", "prod"); !tablet.IsRemote() || !phone.IsHost {
+		t.Fatalf("an output that is playing keeps the music")
+	}
+}

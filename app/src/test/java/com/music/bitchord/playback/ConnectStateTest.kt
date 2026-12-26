@@ -109,4 +109,24 @@ class ConnectStateTest {
         val again = fromLaptop.copy(playback = PartyPlayback(updatedBy = "laptop", updatedAtMs = 300))
         assertTrue(outputShouldApply(again, seen = fromLaptop.lastControl()))
     }
+
+    @Test
+    fun `only a device that is playing may make itself the output`() {
+        val alone = state(laptop).copy(members = listOf(phone.copy(connected = false), laptop))
+        assertFalse(mayPublishConnect(alone, wantsPlaying = false))
+        assertTrue(mayPublishConnect(alone, wantsPlaying = true))
+        // The output's own pauses always count, and a jam has no such rule.
+        assertTrue(mayPublishConnect(state(phone), wantsPlaying = false))
+        assertTrue(mayPublishConnect(state(laptop, kind = KIND_JAM), wantsPlaying = false))
+    }
+
+    @Test
+    fun `a refused start goes back to the device that asked`() {
+        val asked = state(phone).copy(playback = PartyPlayback(isPlaying = true, updatedBy = "laptop"))
+        assertEquals("laptop", refusedStartGoesTo(asked))
+        assertNull(refusedStartGoesTo(asked.copy(playback = PartyPlayback(isPlaying = true, updatedBy = "phone"))))
+        assertNull(refusedStartGoesTo(asked.copy(playback = PartyPlayback(isPlaying = false, updatedBy = "laptop"))))
+        assertNull(refusedStartGoesTo(asked.copy(members = listOf(phone, laptop.copy(connected = false)))))
+        assertNull(refusedStartGoesTo(asked.copy(you = laptop)))
+    }
 }

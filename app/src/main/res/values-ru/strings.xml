@@ -849,6 +849,7 @@
     <string name="listen_together_host_only_notice">Только хозяин может управлять музыкой</string>
     <string name="listen_together_leave">Покинуть вечеринку</string>
     <string name="auto_party_leave_confirm">Нажмите ещё раз, чтобы выйти</string>
+    <string name="auto_connect_play_here">Слушать здесь</string>
     <string name="auto_local_permission_title">Разрешите доступ к музыке на телефоне</string>
     <string name="auto_local_permission_subtitle">Откройте BitChord на телефоне, чтобы разрешить</string>
     <string name="auto_party_ended">Вечеринка закончилась</string>

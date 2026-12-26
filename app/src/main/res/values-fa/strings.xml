@@ -1078,6 +1078,7 @@
     <string name="listen_together_host_only_notice">فقط میزبان می‌تواند موسیقی را کنترل کند</string>
     <string name="listen_together_leave">ترک دورهمی</string>
     <string name="auto_party_leave_confirm">برای خروج دوباره ضربه بزنید</string>
+    <string name="auto_connect_play_here">پخش در اینجا</string>
     <string name="auto_local_permission_title">اجازهٔ دسترسی به موسیقی روی گوشی را بدهید</string>
     <string name="auto_local_permission_subtitle">برای دادن دسترسی، بیت‌کورد را روی گوشی خود باز کنید</string>
     <string name="auto_party_ended">دورهمی به پایان رسید</string>

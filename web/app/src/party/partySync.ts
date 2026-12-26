@@ -258,6 +258,11 @@ function publishConnect(state: PartyState): void {
   // Pressing play here while another device isn't playing makes this one the output. Sent ahead
   // of the state it's about, on the one ordered socket, so the party takes this song as the output's.
   const me = state.you?.memberId;
+  // Only pressing play does: a paused tab's queue changing is nobody else's business.
+  if (role === 'solo' && !playWhenReady()) {
+    reconcileQuietUntil = 0;
+    return;
+  }
   let playbackControls = 0;
   let queueControls = 0;
   if (role === 'solo' && me) {

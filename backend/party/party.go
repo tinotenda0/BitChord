@@ -751,9 +751,14 @@ func (p *Party) JoinAs(userId, deviceId, displayName string, avatarUrl *string, 
 // own (see PartyView.isRemote on the apps), and becomes the output only if its
 // owner presses play on it.
 //
-// Nothing here moves playback off the output: not the output being offline, not
-// it being paused for a while. Both did, and a tablet left open at home took
-// the music off a phone that lost signal in a car.
+// An idle device arriving never moves playback off the output: not because the
+// output is offline, not because it has been paused for a while. Both did, and a
+// tablet left open at home took the music off a phone that lost signal in a car.
+//
+// A device arriving with music already coming out of it is the other way round:
+// while the party is paused, that music is the only music there is. Making it a
+// remote stopped a phone playing in a car and sent its play button to a tablet
+// at home.
 func (p *Party) JoinConnect(userId, deviceKey, app, deviceName, displayName string, avatarUrl *string, playing ...bool) (*Member, error) {
 	isPlaying := len(playing) > 0 && playing[0]
 	deviceId := deviceKey + ":" + app
@@ -802,10 +807,20 @@ func (p *Party) JoinConnect(userId, deviceKey, app, deviceName, displayName stri
 	case p.OutputDevice == deviceId:
 		// The device the party plays on, back.
 		p.setOutput(m)
+		if isPlaying && !p.Playback.IsPlaying {
+			// It played on while away; a pause from then is not its news.
+			p.Playback.touch(&m.MemberId)
+		}
 	case p.OutputDevice == "" && isPlaying:
 		// Nothing is the output yet (a fresh party, or one the server lost
 		// on a restart) and this device is playing: it is.
 		p.setOutput(m)
+	case isPlaying && !p.Playback.IsPlaying:
+		p.setOutput(m)
+		// Its own song is the one playing, not the paused one the party holds
+		// for the last output. A device told the last word was its own says what
+		// it is playing; told it was another's, it would load that song instead.
+		p.Playback.touch(&m.MemberId)
 	default:
 		m.Role = protocol.RoleRemote
 		m.IsHost = false

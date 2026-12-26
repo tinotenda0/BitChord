@@ -1418,6 +1418,7 @@
     <string name="karaoke_enable_warning">Automix stoppas medan Karaoke är på. Karaoke separerar varje låt på telefonen medan den spelas, så telefonen kan bli varm, och det kanske inte fungerar på mellanklass- eller budgettelefoner.</string>
     <string name="karaoke_enable">Slå på</string>
     <string name="auto_party_leave_confirm">Tryck igen för att lämna</string>
+    <string name="auto_connect_play_here">Spela här</string>
     <string name="auto_local_permission_title">Tillåt åtkomst till musik på din telefon</string>
     <string name="auto_local_permission_subtitle">Öppna BitChord på din telefon för att tillåta det</string>
     <string name="auto_party_ended">Festen har tagit slut</string>

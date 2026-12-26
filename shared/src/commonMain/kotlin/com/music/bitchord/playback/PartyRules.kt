@@ -164,6 +164,29 @@ data class PartyControl(val by: String?, val atMs: Long)
 fun PartyView.lastControl(): PartyControl = PartyControl(playback.updatedBy, playback.updatedAtMs)
 
 /**
+ * Whether this device has anything to tell its Connect party about its player.
+ *
+ * The output always does. Any other device only when it is playing, which makes
+ * it the output. AutoPlay topping up a paused queue counts as a change too, and
+ * telling the party about that one made a tablet that had merely been opened
+ * the device everything played on, with its old queue in place of the current one.
+ */
+fun mayPublishConnect(party: PartyView, wantsPlaying: Boolean): Boolean =
+    !party.isConnect || wantsPlaying || party.output?.memberId == party.you?.memberId
+
+/**
+ * Where the music goes when this output was asked to start by another device
+ * and Android would not let it: back to the device that asked, whose owner is
+ * there and wants to hear it. Null when that is nobody else still connected.
+ */
+fun refusedStartGoesTo(party: PartyView): String? {
+    val me = party.you?.memberId ?: return null
+    if (party.output?.memberId != me || !party.playback.isPlaying) return null
+    val asker = party.playback.updatedBy ?: return null
+    return party.members.firstOrNull { it.memberId == asker && it.connected }?.memberId?.takeIf { it != me }
+}
+
+/**
  * Whether the device playing Connect acts on the party's last control.
  *
  * The device playing is the one in charge: it tells the party what it is doing
