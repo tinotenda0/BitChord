@@ -1646,6 +1646,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        viewModelScope.launch {
+            combine(_googleAccounts, _activeAccountId, _activeProfileId, ::Triple).collect { (accounts, accountId, profileId) ->
+                val account = accounts.firstOrNull { it.accountId == accountId }
+                val profile = account?.profiles?.let { all ->
+                    all.firstOrNull { it.profileId == profileId } ?: all.firstOrNull { it.profileId == account.activeProfileId }
+                }
+                if (account != null && (profile != null || account.profiles.isEmpty())) {
+                    val standIn = com.music.bitchord.gateway.GatewayLogins.standInOf(account)
+                    SearchHistory.follow(
+                        profile?.let { com.music.bitchord.gateway.GatewayLogins.personOf(account, it).id } ?: standIn,
+                        // The account's own profile is who the stand-in was, not a brand's.
+                        standIn = standIn.takeUnless { profile?.isBrandAccount == true },
+                    )
+                } else if (accounts.isEmpty()) {
+                    SearchHistory.follow(null)
+                }
+            }
+        }
         // Resume or roll back an account switch that died mid-flight.
         recoverPendingAccountTransition()
         viewModelScope.launch {

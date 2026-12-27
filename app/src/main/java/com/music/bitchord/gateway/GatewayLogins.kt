@@ -76,9 +76,12 @@ internal data class GatewayLogins(
         const val NOBODY = ""
         private const val WEAK = "weak:"
 
+        /** What somebody on [account] goes by until YouTube says who they are. */
+        fun standInOf(account: GoogleAccountSession): String = WEAK + account.accountId
+
         /** By an id only YouTube hands out; a stand-in for the account until it is known. */
         fun personOf(account: GoogleAccountSession, profile: YouTubeProfile): GatewayPerson = GatewayPerson(
-            id = profile.pageId ?: profile.dataSyncId ?: (WEAK + account.accountId),
+            id = profile.pageId ?: profile.dataSyncId ?: standInOf(account),
             accountId = account.accountId,
             name = profile.name.ifBlank { account.name },
         )

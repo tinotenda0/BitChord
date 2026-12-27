@@ -19,6 +19,9 @@ import com.music.bitchord.data.model.withCorrectedType
  * would be wrong for a signed-out user. A local list is instant, works either
  * way, and is what Spotify and Apple Music show in the same spot.
  *
+ * Fork: one list per person signed in to Google here, so people sharing a TV
+ * don't see each other's searches. See [follow].
+ *
  * Stored as JSON rather than a delimited string: a query can contain any
  * character, separators included.
  */
@@ -31,6 +34,10 @@ object SearchHistory {
     private val json = Json
     private val serializer = ListSerializer(SearchHistoryEntity.serializer())
     private val addonSerializer = ListSerializer(String.serializer())
+
+    /** What the keys of the person using the app end in; empty while nobody is signed in. */
+    @Volatile
+    private var owner = ""
 
     private val _recent = MutableStateFlow<List<SearchHistoryEntity>>(emptyList())
 
@@ -58,12 +65,43 @@ object SearchHistory {
 
     private fun saveAddon(value: List<String>) {
         _addonRecent.value = value
-        prefs.edit().putString(KEY_ADDON_HISTORY, json.encodeToString(addonSerializer, value)).apply()
+        prefs.edit().putString(KEY_ADDON_HISTORY + owner, json.encodeToString(addonSerializer, value)).apply()
     }
 
     fun init(context: Context) {
-        prefs = context.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE)
+        init(context.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE))
+    }
+
+    internal fun init(prefs: SharedPreferences) {
+        this.prefs = prefs
+        owner = ""
         reload()
+    }
+
+    /**
+     * [person] is using the app now: their searches, and nobody else's. Null when nobody is
+     * signed in. [standIn] is what they went by before YouTube said who they are.
+     */
+    @Synchronized
+    fun follow(person: String?, standIn: String? = null) {
+        val next = person?.let(::suffix).orEmpty()
+        if (next.isNotEmpty() && standIn != null && standIn != person) adopt(suffix(standIn), next)
+        if (next == owner) return
+        owner = next
+        reload()
+    }
+
+    /** Hashed: this file goes into backups, and the ids are Google's. */
+    private fun suffix(person: String): String = ":" + java.security.MessageDigest.getInstance("SHA-256")
+        .digest(person.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+
+    /** Gives the lists kept under [from] to [to], unless they have their own already. */
+    private fun adopt(from: String, to: String) {
+        for (key in listOf(KEY_HISTORY, KEY_ADDON_HISTORY)) {
+            val kept = prefs.getString(key + from, null) ?: continue
+            if (prefs.contains(key + to)) continue
+            prefs.edit().putString(key + to, kept).remove(key + from).apply()
+        }
     }
 
     /**
@@ -75,12 +113,15 @@ object SearchHistory {
      */
     fun reload() {
         if (!this::prefs.isInitialized) return
+        // From before the lists were kept apart, or searched with nobody signed in: whoever
+        // is using the app takes it over.
+        if (owner.isNotEmpty()) adopt("", owner)
         _recent.value = runCatching {
-            json.decodeFromString(serializer, prefs.getString(KEY_HISTORY, null) ?: "[]")
+            json.decodeFromString(serializer, prefs.getString(KEY_HISTORY + owner, null) ?: "[]")
                 .map { it.withCorrectedType() }
         }.getOrDefault(emptyList())
         _addonRecent.value = runCatching {
-            json.decodeFromString(addonSerializer, prefs.getString(KEY_ADDON_HISTORY, null) ?: "[]")
+            json.decodeFromString(addonSerializer, prefs.getString(KEY_ADDON_HISTORY + owner, null) ?: "[]")
         }.getOrDefault(emptyList())
     }
 
@@ -101,7 +142,7 @@ object SearchHistory {
 
     private fun save(value: List<SearchHistoryEntity>) {
         _recent.value = value
-        prefs.edit().putString(KEY_HISTORY, json.encodeToString(serializer, value)).apply()
+        prefs.edit().putString(KEY_HISTORY + owner, json.encodeToString(serializer, value)).apply()
     }
 
     private const val KEY_HISTORY = "search_history"

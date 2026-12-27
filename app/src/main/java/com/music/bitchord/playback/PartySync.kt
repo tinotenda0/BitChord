@@ -534,8 +534,12 @@ class PartySync(
 
     // ------------------------------------------------------------ inbound --
 
+    /** On the way out because somebody else is using the app: nothing of the party's is loaded any more. */
+    var leaving = false
+
     private fun reconcile() {
         val party = ListenTogether.state.value
+        if (leaving && party.inParty) return
         if (!party.inParty) {
             loadingVideoId = null
             focusLost = false

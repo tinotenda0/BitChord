@@ -132,6 +132,11 @@ fun TvAccountDialog(
     onSignOut: () -> Unit = {},
     /** Offer signing in with a phone (QR). Off goes straight to signing in on the TV. */
     allowPhoneSignIn: Boolean = false,
+    onSelectProfile: (GoogleAccountSession, YouTubeProfile) -> Unit = { account, profile ->
+        viewModel.selectProfile(account.accountId, profile.profileId, profile)
+    },
+    /** The app was just opened, so there is nothing behind the picker to go back to. */
+    mustChoose: Boolean = false,
 ) {
     val googleAccounts by viewModel.googleAccounts.collectAsState()
     val activeAccountId by viewModel.activeAccountId.collectAsState()
@@ -167,9 +172,10 @@ fun TvAccountDialog(
                 activeAccountId = activeAccountId,
                 activeProfileId = activeProfileId,
                 onSelectProfile = { account, profile ->
-                    viewModel.selectProfile(account.accountId, profile.profileId, profile)
+                    onSelectProfile(account, profile)
                     onDismiss()
                 },
+                mustChoose = mustChoose,
                 onAddAccount = {
                     mode = if (allowPhoneSignIn) AccountDialogMode.SignInChoose else AccountDialogMode.SignInTv
                 },
@@ -181,7 +187,8 @@ fun TvAccountDialog(
                     // Whoever the TV falls back to may be locked: stay on the
                     // picker, which asks for their PIN, rather than walk in.
                     val next = viewModel.activeProfileId.value
-                    if (next == null || !TvSettings.isProfileLocked(next)) onDismiss()
+                    val nobodyLeft = viewModel.googleAccounts.value.isEmpty()
+                    if (nobodyLeft || (!mustChoose && (next == null || !TvSettings.isProfileLocked(next)))) onDismiss()
                 },
                 onDismiss = onDismiss,
             )
@@ -231,6 +238,7 @@ private fun TvProfileSwitcher(
     onAddAccount: () -> Unit,
     onRemoveAccount: (GoogleAccountSession) -> Unit,
     onDismiss: () -> Unit,
+    mustChoose: Boolean = false,
 ) {
     var pendingUnlockProfile by remember { mutableStateOf<Pair<GoogleAccountSession, YouTubeProfile>?>(null) }
     var pendingUnlockSettingsProfile by remember { mutableStateOf<Pair<GoogleAccountSession, YouTubeProfile>?>(null) }
@@ -265,7 +273,7 @@ private fun TvProfileSwitcher(
             allProfiles.firstOrNull()?.second
         }
     }
-    val isCurrentProfileLocked = currentSelectedProfile?.let { TvSettings.isProfileLocked(it.profileId) } == true
+    val noWayBack = mustChoose || currentSelectedProfile?.let { TvSettings.isProfileLocked(it.profileId) } == true
     val context = LocalContext.current
 
     val settingsPair = selectedAccountForSettings
@@ -335,19 +343,19 @@ private fun TvProfileSwitcher(
 
     Dialog(
         onDismissRequest = {
-            if (!isCurrentProfileLocked) {
+            if (!noWayBack) {
                 onDismiss()
             }
         },
         properties = DialogProperties(
-            dismissOnBackPress = !isCurrentProfileLocked,
+            dismissOnBackPress = !noWayBack,
             dismissOnClickOutside = false,
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
         ),
     ) {
         BackHandler {
-            if (isCurrentProfileLocked) {
+            if (noWayBack) {
                 context.findActivity()?.finish()
             } else {
                 onDismiss()
@@ -372,7 +380,7 @@ private fun TvProfileSwitcher(
                 Spacer(modifier = Modifier.height(18.dp))
 
                 Text(
-                    text = if (allProfiles.isEmpty()) "Sign In" else "Who's watching?",
+                    text = if (allProfiles.isEmpty()) "Sign In" else "Who's listening?",
                     style = TvType.Title.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold),
                     color = TvGlass.TextPrimary,
                     textAlign = TextAlign.Center,
@@ -464,7 +472,7 @@ private fun TvProfileSwitcher(
                     }
                 }
 
-                if (!isCurrentProfileLocked) {
+                if (!noWayBack) {
                     Spacer(modifier = Modifier.height(28.dp))
 
                     TvButton(

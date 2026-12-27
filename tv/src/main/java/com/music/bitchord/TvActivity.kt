@@ -6,10 +6,15 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
+import androidx.media3.common.Player
 import com.music.bitchord.data.listentogether.JamInviteLink
 import com.music.bitchord.playback.MusicLink
 import com.music.bitchord.playback.PlayerDeepLink
+import com.music.bitchord.playback.StableSessionPlayer
 import com.music.bitchord.playback.rememberMediaController
 import com.music.bitchord.playback.rememberPlayerState
 import com.music.bitchord.ui.MainViewModel
@@ -25,6 +30,26 @@ import com.music.bitchord.ui.tv.theme.BitChordTvTheme
 class TvActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+
+    /** Whether to ask who is listening: each time the app is opened, unless music is playing. */
+    private var askWho by mutableStateOf(false)
+
+    override fun onStart() {
+        super.onStart()
+        val rebuilt = rebuilding
+        rebuilding = false
+        if (rebuilt) return
+        // Null while this TV only controls another device, which isn't music playing here.
+        val playing = StableSessionPlayer.running?.let {
+            it.playWhenReady && (it.playbackState == Player.STATE_READY || it.playbackState == Player.STATE_BUFFERING)
+        } == true
+        if (!playing && viewModel.googleAccounts.value.isNotEmpty()) askWho = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        rebuilding = isChangingConfigurations
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +73,8 @@ class TvActivity : ComponentActivity() {
                         viewModel = viewModel,
                         mediaController = mediaController,
                         playerState = playerState,
+                        askWho = askWho,
+                        onWhoAnswered = { askWho = false },
                     )
                 }
             }
@@ -88,5 +115,10 @@ class TvActivity : ComponentActivity() {
         }
         super.onDestroy()
         TvRefreshRateController.detach()
+    }
+
+    private companion object {
+        /** The activity is being rebuilt in place, which is not somebody opening the app. */
+        var rebuilding = false
     }
 }

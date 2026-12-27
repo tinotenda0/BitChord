@@ -38,6 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +73,9 @@ import com.music.bitchord.ui.tv.components.TvTabPill
 import com.music.bitchord.ui.tv.components.rememberDominantCardColor
 import com.music.bitchord.ui.tv.components.tvClick
 import com.music.bitchord.ui.tv.components.tvLift
+import com.music.bitchord.auth.GoogleAccountSession
+import com.music.bitchord.auth.YouTubeProfile
+import com.music.bitchord.playback.endListener
 import com.music.bitchord.ui.tv.dialogs.TvAccountDialog
 import com.music.bitchord.ui.tv.dialogs.TvUpdateDialog
 import com.music.bitchord.ui.tv.player.TvNowPlayingScreen
@@ -82,6 +88,10 @@ import com.music.bitchord.ui.tv.screens.TvSettingsScreen
 import com.music.bitchord.ui.tv.theme.TvGlass
 import com.music.bitchord.ui.tv.theme.TvThemeColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The tabs of the top bar. Now Playing is a tab too, but it opens the player rather than a page. */
 enum class TvDestination(val label: String) {
@@ -109,6 +119,9 @@ fun TvApp(
     mediaController: MediaController?,
     playerState: PlayerState,
     modifier: Modifier = Modifier,
+    /** The app was just opened: nobody gets further than the picker until they say who they are. */
+    askWho: Boolean = false,
+    onWhoAnswered: () -> Unit = {},
 ) {
     val setupVersionCompleted by TvSettings.tvSetupVersionCompleted.collectAsState()
     var isRunningSetup by remember(setupVersionCompleted) { mutableStateOf(setupVersionCompleted == 0) }
@@ -117,54 +130,39 @@ fun TvApp(
     val activeAccountId by viewModel.activeAccountId.collectAsState()
     val activeProfileId by viewModel.activeProfileId.collectAsState()
 
-    val initialProfileLocked = remember {
-        val profId = viewModel.activeProfileId.value
-            ?: viewModel.googleAccounts.value.firstOrNull { it.accountId == viewModel.activeAccountId.value }
-                ?.let { acc ->
-                    if (acc.profiles.isNotEmpty()) {
-                        acc.profiles.firstOrNull { !it.isBrandAccount }?.profileId
-                            ?: acc.profiles.firstOrNull()?.profileId
-                    } else {
-                        "default:${acc.accountId}"
-                    }
-                }
-            ?: viewModel.googleAccounts.value.firstOrNull()?.let { acc ->
-                if (acc.profiles.isNotEmpty()) {
-                    acc.profiles.firstOrNull { !it.isBrandAccount }?.profileId
-                        ?: acc.profiles.firstOrNull()?.profileId
-                } else {
-                    "default:${acc.accountId}"
-                }
-            }
-        profId != null && TvSettings.isProfileLocked(profId)
-    }
+    var showAccountDialog by remember { mutableStateOf(false) }
 
-    var sessionAuthenticated by remember { mutableStateOf(!initialProfileLocked) }
-    var showAccountDialog by remember { mutableStateOf(initialProfileLocked) }
-
-    val currentActiveProfileId = remember(googleAccounts, activeAccountId, activeProfileId) {
-        if (activeProfileId != null) {
-            activeProfileId
-        } else {
-            val account = googleAccounts.firstOrNull { it.accountId == activeAccountId }
-                ?: googleAccounts.firstOrNull()
-            if (account != null) {
-                if (account.profiles.isNotEmpty()) {
-                    account.profiles.firstOrNull { !it.isBrandAccount }?.profileId
-                        ?: account.profiles.firstOrNull()?.profileId
-                } else {
-                    "default:${account.accountId}"
-                }
-            } else {
-                null
-            }
+    // The picker is up before the player is reached; what it holds still has to end.
+    val controllerNow by rememberUpdatedState(mediaController)
+    suspend fun endMusic() {
+        runCatching {
+            withTimeoutOrNull(5_000L) { snapshotFlow { controllerNow }.filterNotNull().first().endListener() }
         }
     }
-    val isCurrentProfileLocked = currentActiveProfileId != null && TvSettings.isProfileLocked(currentActiveProfileId)
 
-    LaunchedEffect(isCurrentProfileLocked) {
-        if (isCurrentProfileLocked && !sessionAuthenticated) {
-            showAccountDialog = true
+    // Somebody else took over some other way than the picker's cards, which end the music
+    // themselves: signing in, or the account in use being removed.
+    var listener by remember { mutableStateOf(activeAccountId to activeProfileId) }
+    LaunchedEffect(activeAccountId, activeProfileId) {
+        val before = listener
+        listener = activeAccountId to activeProfileId
+        if (before.first == null || before == listener) return@LaunchedEffect
+        viewModel.onQueryChange("")
+        isNowPlayingOpen = false
+        endMusic()
+    }
+
+    val scope = rememberCoroutineScope()
+    val switchTo: (GoogleAccountSession, YouTubeProfile) -> Unit = { account, profile ->
+        scope.launch {
+            if (!isCurrentListener(account, profile, viewModel.activeAccountId.value, viewModel.activeProfileId.value)) {
+                // Before the switch, so the last song counts for the person who played it.
+                endMusic()
+                viewModel.onQueryChange("")
+                isNowPlayingOpen = false
+            }
+            listener = account.accountId to profile.profileId
+            viewModel.selectProfile(account.accountId, profile.profileId, profile)
         }
     }
 
@@ -213,7 +211,6 @@ fun TvApp(
                         covered = isNowPlayingOpen,
                         onOpenNowPlaying = { isNowPlayingOpen = true },
                         onOpenAccount = {
-                            sessionAuthenticated = false
                             showAccountDialog = true
                         },
                         onRunSetupAgain = { isRunningSetup = true },
@@ -237,19 +234,21 @@ fun TvApp(
             }
         }
 
-        if (showAccountDialog && !isRunningSetup) {
+        if ((showAccountDialog || askWho) && !isRunningSetup) {
             TvAccountDialog(
                 viewModel = viewModel,
                 onDismiss = {
-                    sessionAuthenticated = true
                     showAccountDialog = false
+                    onWhoAnswered()
                 },
+                onSelectProfile = switchTo,
+                mustChoose = askWho,
                 allowPhoneSignIn = false,
             )
         }
 
         val pendingUpdate = update
-        if (pendingUpdate != null && !updateDismissed && !isRunningSetup && !showAccountDialog) {
+        if (pendingUpdate != null && !updateDismissed && !isRunningSetup && !showAccountDialog && !askWho) {
             TvUpdateDialog(update = pendingUpdate, onDismiss = { updateDismissed = true })
         }
     }

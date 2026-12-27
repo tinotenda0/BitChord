@@ -198,6 +198,11 @@ suspend fun MediaController.beginRadioQueue() {
     ).await()
 }
 
+/** Fork: ends the music and queue of whoever was listening, before somebody else takes over. */
+suspend fun MediaController.endListener() {
+    sendCustomCommand(SessionCommand(ACTION_END_LISTENER, Bundle.EMPTY), Bundle.EMPTY).await()
+}
+
 /**
  * Asks the service to go looking for a better copy of the playing track, now,
  * because the listener asked for it.

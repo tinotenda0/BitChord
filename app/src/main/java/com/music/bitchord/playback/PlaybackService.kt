@@ -255,6 +255,9 @@ const val ACTION_CONNECT_PLAY_HERE = "com.music.bitchord.action.CONNECT_PLAY_HER
 const val ACTION_REVERT_TO_ORIGINAL = "com.music.bitchord.action.REVERT_TO_ORIGINAL"
 const val ACTION_SWAP_TO_VERSION = "com.music.bitchord.action.SWAP_TO_VERSION"
 
+/** Fork: somebody else is about to use the app, so the music and queue of the last person end. */
+const val ACTION_END_LISTENER = "com.music.bitchord.action.END_LISTENER"
+
 /** Session commands bracketing an explicit radio queue replacement. */
 const val ACTION_BEGIN_RADIO_QUEUE = "com.music.bitchord.action.BEGIN_RADIO_QUEUE"
 const val ACTION_COMMIT_RADIO_QUEUE = "com.music.bitchord.action.COMMIT_RADIO_QUEUE"
@@ -1130,6 +1133,7 @@ class PlaybackService : MediaLibraryService() {
     private val revertToOriginalCommand = SessionCommand(ACTION_REVERT_TO_ORIGINAL, Bundle.EMPTY)
     private val swapToVersionCommand = SessionCommand(ACTION_SWAP_TO_VERSION, Bundle.EMPTY)
     private val beginRadioQueueCommand = SessionCommand(ACTION_BEGIN_RADIO_QUEUE, Bundle.EMPTY)
+    private val endListenerCommand = SessionCommand(ACTION_END_LISTENER, Bundle.EMPTY)
     private val commitRadioQueueCommand = SessionCommand(ACTION_COMMIT_RADIO_QUEUE, Bundle.EMPTY)
     private val upgradeQualityCommand = SessionCommand(ACTION_UPGRADE_QUALITY, Bundle.EMPTY)
     private val swapVersionCommand = SessionCommand(ACTION_SWAP_VERSION, Bundle.EMPTY)
@@ -7973,6 +7977,34 @@ class PlaybackService : MediaLibraryService() {
         LastPlayed.clearImmediately()
     }
 
+    /**
+     * Ends what the person leaving had on: the song, the queue, and what would bring either
+     * back. Music they only control from here plays on, since that is another device's.
+     */
+    private fun endListener() {
+        // The queue a jam put aside is theirs too, and leaving the jam would give it back.
+        PartyPersonalQueueStash.clear()
+        // Through the session's own player, so a party or a speaker hears of it as a pause
+        // and PartySync leaves this player alone until the party is left.
+        activeSessionPlayer?.pause()
+        beginRadioQueue()
+        player?.run {
+            stop()
+            clearMediaItems()
+        }
+        // Their devices or their jam. The next person's devices are joined on their own login.
+        if (ListenTogether.state.value.inParty) {
+            partySync?.leaving = true
+            scope.launch {
+                try {
+                    runCatching { ListenTogether.leaveParty() }
+                } finally {
+                    partySync?.leaving = false
+                }
+            }
+        }
+    }
+
     /** Persist index and position without touching or serializing queue contents. */
     private fun savePlaybackState(player: ExoPlayer) {
         if (player.mediaItemCount == 0) return
@@ -10895,6 +10927,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(revertToOriginalCommand)
                 .add(swapToVersionCommand)
                 .add(beginRadioQueueCommand)
+                .add(endListenerCommand)
                 .add(commitRadioQueueCommand)
                 .add(upgradeQualityCommand)
                 .add(swapVersionCommand)
@@ -10970,6 +11003,7 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_REVERT_TO_ORIGINAL -> revertCurrentToOriginal()
                 ACTION_SWAP_TO_VERSION -> swapCurrentToVersion(args)
                 ACTION_BEGIN_RADIO_QUEUE -> beginRadioQueue()
+                ACTION_END_LISTENER -> endListener()
                 ACTION_COMMIT_RADIO_QUEUE -> player?.let(::saveQueueSnapshotImmediately)
                 ACTION_UPGRADE_QUALITY -> upgradeQualityNow()
                 ACTION_SWAP_VERSION -> {
